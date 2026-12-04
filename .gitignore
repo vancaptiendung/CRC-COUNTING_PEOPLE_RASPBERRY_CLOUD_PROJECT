@@ -1,1 +1,3 @@
-cam-env/
+*.json
+*.pt
+__pycache__/
