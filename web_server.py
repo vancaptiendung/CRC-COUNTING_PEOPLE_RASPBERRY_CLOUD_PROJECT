@@ -1,225 +1,196 @@
-from fastapi import FastAPI, File, UploadFile
-from fastapi.responses import HTMLResponse, Response
+from fastapi import FastAPI, File, UploadFile, Form
+from fastapi.responses import HTMLResponse, StreamingResponse
 from ultralytics import YOLO
-import cv2
 import numpy as np
-import time
+import cv2
 import threading
-import queue
-from collections import deque
-from datetime import datetime
+import time
 
 app = FastAPI()
-latest_frame = b""
-frame_queue = queue.Queue(maxsize=30) 
+model = YOLO('yolov8n.pt')
+ai_lock = threading.Lock()
 
-print("Dang tai mo hinh AI...")
-model = YOLO('yolov8n.pt') 
-
-# ==============================================================
-# CÁC BIẾN TOÀN CỤC CHO LOGIC THEO DÕI VÀ ĐẾM NGƯỜI
-# ==============================================================
-LINE_X = 320  # Đường ranh giới ở giữa (Do Pi gửi lên ảnh 640x480 nên giữa là 320)
-MAX_DISAPPEARED = 10
-MAX_DISTANCE = 150 # Giới hạn khoảng cách nhận diện cùng một người
-
-trackable_objects = {}
 next_object_id = 0
-TOTAL_IN = 0
-TOTAL_OUT = 0
-PEOPLE_IN_ROOM = 0
 
-def ai_worker():
-    """Luồng chạy ngầm: Chuyên lấy ảnh từ hàng đợi ra để xử lý AI và Đếm người"""
-    global latest_frame, trackable_objects, next_object_id
-    global TOTAL_IN, TOTAL_OUT, PEOPLE_IN_ROOM
-    
-    prev_time = time.time()
-    
+# --- BIẾN THEO DÕI (DASHBOARD) ---
+latest_server_frame = None
+frame_lock = threading.Lock()
+new_frame_event = threading.Event()
+
+server_stats = {
+    "frame_id": 0,
+    "total_processed": 0,
+    "img_size_kb": 0.0,
+    "resolution": "0x0",
+    "decode_ms": 0.0,
+    "yolo_ms": 0.0,
+    "total_ms": 0.0,
+    "objects_count": 0,
+    "fps": 0.0,
+    "last_update": "Chưa có dữ liệu"
+}
+fps_counter = 0
+stats_lock = threading.Lock()
+
+def fps_worker():
+    """Tính FPS thực tế Server xử lý được mỗi giây"""
+    global fps_counter
     while True:
-        if not frame_queue.empty():
-            img = frame_queue.get()
-            
-            # Tính FPS
-            current_time = time.time()
-            fps = 1 / (current_time - prev_time) if prev_time > 0 else 0
-            prev_time = current_time
+        time.sleep(1.0)
+        with stats_lock:
+            server_stats["fps"] = fps_counter
+            fps_counter = 0
 
-            # Chạy YOLOv8
-            results = model(img, classes=[0], imgsz=320, verbose=False)
-            
-            # Lấy frame đã vẽ sẵn Bounding Box của YOLO
-            display_frame = results[0].plot()
-            DISPLAY_H, DISPLAY_W = display_frame.shape[:2]
+threading.Thread(target=fps_worker, daemon=True).start()
 
-            # 1. Trích xuất tâm (Centroids) từ YOLOv8
-            current_centroids = []
-            for box in results[0].boxes:
-                # Trích xuất tọa độ [x1, y1, x2, y2]
-                x1, y1, x2, y2 = box.xyxy[0].cpu().numpy()
-                cX = int((x1 + x2) / 2.0)
-                cY = int((y1 + y2) / 2.0)
-                current_centroids.append((cX, cY, int(x1), int(y1), int(x2), int(y2)))
 
-            # ==============================================================
-            # 2. LOGIC THEO DÕI & ĐẾM QUÁN TÍNH (TỪ CODE CŨ CỦA BẠN)
-            # ==============================================================
-            matches = []
-            for i, (cX, cY, startX, startY, endX, endY) in enumerate(current_centroids):
-                for obj_id, obj_data in trackable_objects.items():
-                    if len(obj_data) == 4:
-                        old_cX, old_cY, zone_history, disappeared = obj_data
-                        dx, dy = 0, 0
-                    else:
-                        old_cX, old_cY, dx, dy, zone_history, disappeared = obj_data
-                    
-                    pred_cX = old_cX + (dx * (disappeared + 1))
-                    pred_cY = old_cY + (dy * (disappeared + 1))
-                    d = np.hypot(cX - pred_cX, cY - pred_cY)
-                    matches.append((d, i, obj_id))
+@app.post("/analyze")
+async def analyze_frame(frame_id: int = Form(...), file: UploadFile = File(...)):
+    global next_object_id, latest_server_frame, fps_counter
+    t_start = time.perf_counter()
 
-            matches.sort(key=lambda x: x[0])
-            
-            used_centroids, used_ids = set(), set()
-            updated_trackable_objects = {}
-
-            for d, i, obj_id in matches:
-                if d > MAX_DISTANCE or i in used_centroids or obj_id in used_ids: 
-                    continue
-
-                cX, cY, startX, startY, endX, endY = current_centroids[i]
-                obj_data = trackable_objects[obj_id]
-                old_cX, old_cY = obj_data[0], obj_data[1]
-                dx, dy = cX - old_cX, cY - old_cY
-
-                zone_history = obj_data[2] if len(obj_data) == 4 else obj_data[4]
-                zone = "INSIDE" if cX < LINE_X else "OUTSIDE"
-                
-                if len(zone_history) == 0 or zone_history[-1] != zone:
-                    zone_history.append(zone)
-
-                updated_trackable_objects[obj_id] = (cX, cY, dx, dy, zone_history, 0)
-                used_centroids.add(i)
-                used_ids.add(obj_id)
-
-            for i, (cX, cY, startX, startY, endX, endY) in enumerate(current_centroids):
-                if i not in used_centroids:
-                    zone = "INSIDE" if cX < LINE_X else "OUTSIDE"
-                    updated_trackable_objects[next_object_id] = (cX, cY, 0, 0, deque([zone], maxlen=10), 0)
-                    used_ids.add(next_object_id)
-                    next_object_id += 1
-
-            for obj_id, data in updated_trackable_objects.items():
-                cX, cY, dx, dy, zone_history, disappeared = data
-                if disappeared == 0: 
-                    final_comp = []
-                    for z in zone_history:
-                        if not final_comp or final_comp[-1] != z: 
-                            final_comp.append(z)
-
-                    if "OUTSIDE" in final_comp and "INSIDE" in final_comp:
-                        idx_out = final_comp.index("OUTSIDE")
-                        idx_in = final_comp.index("INSIDE")
-                        
-                        if idx_out < idx_in: 
-                            TOTAL_IN += 1
-                            PEOPLE_IN_ROOM = TOTAL_IN - TOTAL_OUT
-                            updated_trackable_objects[obj_id] = (cX, cY, dx, dy, deque(["INSIDE"], maxlen=10), 0)
-                            # Có thể gọi log SQL IN ở đây
-                            
-                        elif idx_in < idx_out and PEOPLE_IN_ROOM > 0: 
-                            TOTAL_OUT += 1
-                            PEOPLE_IN_ROOM = TOTAL_IN - TOTAL_OUT
-                            updated_trackable_objects[obj_id] = (cX, cY, dx, dy, deque(["OUTSIDE"], maxlen=10), 0)
-                            # Có thể gọi log SQL OUT ở đây
-
-            for obj_id, obj_data in trackable_objects.items():
-                if obj_id not in used_ids:
-                    if len(obj_data) == 4:
-                        old_cX, old_cY, zone_history, disappeared = obj_data
-                        dx, dy = 0, 0
-                    else:
-                        old_cX, old_cY, dx, dy, zone_history, disappeared = obj_data
-                    
-                    disappeared += 1
-                    if disappeared <= MAX_DISAPPEARED:
-                        updated_trackable_objects[obj_id] = (old_cX, old_cY, dx, dy, zone_history, disappeared)
-
-            trackable_objects = updated_trackable_objects
-
-            # ==============================================================
-            # 3. VẼ GIAO DIỆN HIỂN THỊ (DEBUG MODE)
-            # ==============================================================
-            # Vẽ vạch ranh giới
-            cv2.line(display_frame, (LINE_X, 0), (LINE_X, DISPLAY_H), (0, 255, 255), 2)
-            
-            # Ghi rõ bên nào là Trong, bên nào là Ngoài lên màn hình
-            cv2.putText(display_frame, "INSIDE", (10, 80), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
-            cv2.putText(display_frame, "OUTSIDE", (LINE_X + 10, 80), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
-
-            # Vẽ mã ID và vị trí bám theo người di chuyển
-            for obj_id, data in trackable_objects.items():
-                cX, cY = data[0], data[1]
-                zone_history = data[4]
-                disappeared = data[5]
-                
-                if disappeared == 0:
-                    current_zone = zone_history[-1] if len(zone_history) > 0 else "UNKNOWN"
-                    cv2.circle(display_frame, (cX, cY), 5, (0, 0, 255), -1)
-                    
-                    # Text bám theo người, VD: "ID: 1 | OUTSIDE"
-                    debug_text = f"ID: {obj_id} | {current_zone}"
-                    cv2.putText(display_frame, debug_text, (cX - 30, cY - 20), 
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 2)
-
-            info_str = f"IN: {TOTAL_IN} | OUT: {TOTAL_OUT} | ROOM: {PEOPLE_IN_ROOM}"
-            cv2.putText(display_frame, f"FPS: {fps:.1f}", (15, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
-            cv2.putText(display_frame, info_str, (15, 55), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
-
-            _, buffer = cv2.imencode('.jpg', display_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
-            latest_frame = buffer.tobytes()
-        else:
-            time.sleep(0.01) # Nghỉ nhẹ nếu hàng đợi trống
-
-# Khởi động luồng AI
-threading.Thread(target=ai_worker, daemon=True).start()
-
-@app.post("/upload")
-async def upload_image(file: UploadFile = File(...)):
+    # 1. Nhận và giải mã ảnh
     contents = await file.read()
+    img_size_kb = len(contents) / 1024.0
+    
     nparr = np.frombuffer(contents, np.uint8)
     img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+    t_decode = time.perf_counter()
     
-    if img is not None:
-        if frame_queue.full():
-            frame_queue.get()
-        frame_queue.put(img)
-        
-    return {"status": "ok"}
+    if img is None:
+        return {"error": "Lỗi ảnh"}
 
-@app.get("/latest.jpg")
-async def get_latest_image():
-    if latest_frame:
-        return Response(content=latest_frame, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
-    return {"error": "Chua co anh"}
+    h_img, w_img = img.shape[:2]
+    detected_objects = []
+
+    # 2. Chạy AI (YOLO)
+    t_yolo_start = time.perf_counter()
+    with ai_lock:
+        results = model(img, classes=[0], imgsz=320, verbose=False)
+        for box in results[0].boxes:
+            x1, y1, x2, y2 = map(int, box.xyxy[0].cpu().tolist())
+            conf = float(box.conf[0].cpu())
+            
+            obj_id = next_object_id
+            next_object_id += 1
+            
+            detected_objects.append({
+                "id": obj_id,
+                "x": x1,
+                "y": y1,
+                "w": x2 - x1,
+                "h": y2 - y1
+            })
+            
+            # Vẽ khung để hiển thị trên Dashboard của Server
+            cv2.rectangle(img, (x1, y1), (x2, y2), (0, 255, 0), 2)
+            cv2.putText(img, f"ID:{obj_id} ({conf:.2f})", (x1, max(y1 - 8, 15)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2)
+
+    t_yolo_end = time.perf_counter()
+
+    # 3. Cập nhật ảnh cho Web Dashboard Server
+    _, buffer = cv2.imencode('.jpg', img, [int(cv2.IMWRITE_JPEG_QUALITY), 65])
+    with frame_lock:
+        latest_server_frame = buffer.tobytes()
+    new_frame_event.set()
+
+    # 4. Cập nhật thông số giám sát
+    t_end = time.perf_counter()
+    with stats_lock:
+        fps_counter += 1
+        server_stats["frame_id"] = frame_id
+        server_stats["total_processed"] += 1
+        server_stats["img_size_kb"] = round(img_size_kb, 1)
+        server_stats["resolution"] = f"{w_img}x{h_img}"
+        server_stats["decode_ms"] = round((t_decode - t_start) * 1000, 1)
+        server_stats["yolo_ms"] = round((t_yolo_end - t_yolo_start) * 1000, 1)
+        server_stats["total_ms"] = round((t_end - t_start) * 1000, 1)
+        server_stats["objects_count"] = len(detected_objects)
+        server_stats["last_update"] = time.strftime("%H:%M:%S")
+
+    # Trả JSON gọn nhẹ cho Raspberry Pi
+    return {
+        "frame_id": frame_id,
+        "objects": detected_objects
+    }
+
+
+# --- API CHO WEB DASHBOARD TRÊN SERVER ---
+def generate_server_stream():
+    while True:
+        new_frame_event.wait(timeout=1.0)
+        new_frame_event.clear()
+        with frame_lock:
+            frame_bytes = latest_server_frame
+        if frame_bytes:
+            yield (b'--frame\r\n'
+                   b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+
+@app.get("/server_video")
+async def server_video():
+    return StreamingResponse(generate_server_stream(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+@app.get("/server_stats")
+async def get_server_stats():
+    with stats_lock:
+        return dict(server_stats)
 
 @app.get("/", response_class=HTMLResponse)
-async def index():
+async def server_dashboard():
     return """
     <!DOCTYPE html>
     <html>
-    <head><title>AI Lab Camera</title><style>img { max-width: 90%; border: 3px solid #00f; border-radius: 8px; }</style></head>
-    <body style="text-align:center; background:#1a1a1a; color:#fff;">
-        <h2>Hệ thống AI - Tracking & Counting</h2>
-        <img id="cam" src="/latest.jpg" />
+    <head>
+        <title>Cloud AI Server Monitor</title>
+        <style>
+            body { background: #121212; color: #e0e0e0; font-family: 'Segoe UI', sans-serif; margin: 0; padding: 20px; }
+            h2 { text-align: center; color: #00e676; margin-bottom: 20px; }
+            .layout { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; max-width: 1100px; margin: auto; }
+            .video-box { background: #1e1e1e; padding: 12px; border-radius: 10px; border: 1px solid #333; }
+            .video-box img { width: 640px; max-width: 100%; border-radius: 6px; display: block; background: #000; }
+            .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; width: 340px; align-content: start; }
+            .card { background: #1e1e1e; padding: 14px; border-radius: 8px; border: 1px solid #333; }
+            .card .label { font-size: 12px; color: #9e9e9e; text-transform: uppercase; }
+            .card .value { font-size: 22px; font-weight: bold; color: #fff; margin-top: 4px; }
+            .highlight { color: #00e676 !important; }
+            .warn { color: #ffab40 !important; }
+        </style>
+    </head>
+    <body>
+        <h2>Cloud AI Server — Giám sát nhận & xử lý ảnh</h2>
+        <div class="layout">
+            <div class="video-box">
+                <img src="/server_video" alt="Đang chờ ảnh từ Raspberry Pi..." />
+            </div>
+            <div class="stats-grid">
+                <div class="card"><div class="label">Tốc độ xử lý</div><div class="value highlight" id="fps">0 FPS</div></div>
+                <div class="card"><div class="label">Đối tượng (Người)</div><div class="value" id="objects">0</div></div>
+                <div class="card"><div class="label">Thời gian YOLO</div><div class="value warn" id="yolo_ms">0 ms</div></div>
+                <div class="card"><div class="label">Tổng xử lý / Frame</div><div class="value" id="total_ms">0 ms</div></div>
+                <div class="card"><div class="label">Giải mã ảnh</div><div class="value" id="decode_ms">0 ms</div></div>
+                <div class="card"><div class="label">Dung lượng ảnh</div><div class="value" id="size_kb">0 KB</div></div>
+                <div class="card"><div class="label">Độ phân giải</div><div class="value" id="res">-</div></div>
+                <div class="card"><div class="label">Frame ID / Tổng</div><div class="value" id="frames">0</div></div>
+            </div>
+        </div>
+
         <script>
-            const img = document.getElementById('cam');
-            function fetchNextFrame() {
-                img.src = '/latest.jpg?t=' + new Date().getTime();
+            async function fetchStats() {
+                try {
+                    const res = await fetch('/server_stats');
+                    const d = await res.json();
+                    document.getElementById('fps').innerText = d.fps + ' FPS';
+                    document.getElementById('objects').innerText = d.objects_count;
+                    document.getElementById('yolo_ms').innerText = d.yolo_ms + ' ms';
+                    document.getElementById('total_ms').innerText = d.total_ms + ' ms';
+                    document.getElementById('decode_ms').innerText = d.decode_ms + ' ms';
+                    document.getElementById('size_kb').innerText = d.img_size_kb + ' KB';
+                    document.getElementById('res').innerText = d.resolution;
+                    document.getElementById('frames').innerText = '#' + d.frame_id + ' (' + d.total_processed + ')';
+                } catch (e) {}
             }
-            img.onload = function() { setTimeout(fetchNextFrame, 30); }; 
-            img.onerror = function() { setTimeout(fetchNextFrame, 200); };
-            setTimeout(fetchNextFrame, 30);
+            setInterval(fetchStats, 500);
         </script>
     </body>
     </html>
