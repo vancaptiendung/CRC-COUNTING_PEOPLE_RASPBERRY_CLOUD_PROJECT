@@ -1,3 +1,4 @@
 *.json
 *.pt
 __pycache__/
+raspberry-pi/pi_counter_state.json
