@@ -1,5 +1,12 @@
+<<<<<<< HEAD
 *.pt
 __pycache__/
 cloud-server/yolov8n.pt
 ai-env/
 ai-env/*
+=======
+*.json
+*.pt
+__pycache__/
+raspberry-pi/pi_counter_state.json
+>>>>>>> 69d97559807e156051d12f1064dec3f181fc46b7
