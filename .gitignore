@@ -1,2 +1,5 @@
 *.pt
 __pycache__/
+cloud-server/yolov8n.pt
+ai-env/
+ai-env/*
