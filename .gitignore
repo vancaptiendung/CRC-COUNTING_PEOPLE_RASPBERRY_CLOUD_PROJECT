@@ -1,3 +1,2 @@
-ai-env/
-ai-env/*
+*.pt
 __pycache__/
