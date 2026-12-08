@@ -8,3 +8,5 @@ ai-env/*
 *.db-*
 logs/
 *.log*
+*.pyc
+refactor_project.sh
