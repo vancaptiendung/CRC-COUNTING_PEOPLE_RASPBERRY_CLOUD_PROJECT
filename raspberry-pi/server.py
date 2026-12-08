@@ -172,13 +172,13 @@ class PeopleCounter:
     def adjust_manual(self, target: str, delta: int):
         with self.lock:
             if target == "in":
-                self.total_in = max(0, self.total_in + delta)
+                self.total_in = max(self.total_out, self.total_in + delta)
                 self.in_room = max(0, self.total_in - self.total_out)
             elif target == "out":
-                self.total_out = max(0, self.total_out + delta)
+                self.total_out = min(max(0, self.total_out + delta), self.total_in)
                 self.in_room = max(0, self.total_in - self.total_out)
-            elif target == "room":
-                self.in_room = max(0, self.in_room + delta)
+            # elif target == "room":
+            #     self.in_room = max(0, self.in_room + delta)
         persist_state()
 
     def update(self, objects, line_x, swap_direction):
@@ -640,7 +640,7 @@ async def manual_count(data: ManualCountUpdate):
 
 @app.post("/api/reset_counts", dependencies=[Depends(require_admin)])
 async def reset_counts():
-    counter.reset_counts()
+    counter.reset_counts()  
     with boxes_lock:
         latest_boxes.clear()
     return {"status": "ok"}
@@ -664,6 +664,7 @@ async def get_dashboard_data(request: Request):
         "server_time": time.strftime("%H:%M:%S"),
         "swap_direction": cfg["swap_direction"]
     }
+    # print(payload["camera_active"])
 
     # Chỉ gửi thông số FPS, độ trễ, biểu đồ và cấu hình chi tiết khi đã đăng nhập
     if admin:
@@ -902,10 +903,6 @@ async def index():
                             <div class="kpi-box">
                                 <div class="kpi-label">Trong Phòng</div>
                                 <div class="kpi-val c-blue" id="c_room">0</div>
-                                <div class="step-btns admin-only">
-                                    <button onclick="manualAdjust('room', -1)" title="Giảm 1">−</button>
-                                    <button onclick="manualAdjust('room', 1)" title="Tăng 1">+</button>
-                                </div>
                             </div>
                         </div>
 
@@ -1043,41 +1040,51 @@ async def index():
                 }
             }
 
+            async function adminPost(url, payload = null) {
+                const options = {
+                    method: 'POST',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest'
+                    }
+                };
+                if (payload !== null) {
+                    options.headers['Content-Type'] = 'application/json';
+                    options.body = JSON.stringify(payload);
+                }
+                const res = await fetch(url, options);
+                if (res.status === 401 || res.status === 403) {
+                    setAdminRole(false);
+                    return null;
+                }
+                return res;
+            }
+
             async function logoutAdmin() {
-                await fetch('/api/logout', { method: 'POST' });
+                await fetch('/api/logout', {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
                 setAdminRole(false);
             }
 
             async function postSettings(payload) {
-                const res = await fetch('/api/settings', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-                if (res.status === 401) { setAdminRole(false); return; }
+                const res = await adminPost('/api/settings', payload);
+                if (!res) return;
                 currentCfg = await res.json();
                 syncUI();
             }
 
             async function toggleCamera() {
-                const res = await fetch('/api/camera_power', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ turn_on: !isCamActive })
-                });
-                if (res.status === 401) { setAdminRole(false); return; }
+                const res = await adminPost('/api/camera_power', { turn_on: !isCamActive });
+                if (!res) return;
                 const d = await res.json();
                 isCamActive = d.camera_active;
                 syncUI();
             }
 
             async function manualAdjust(target, delta) {
-                const res = await fetch('/api/manual_count', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ target, delta })
-                });
-                if (res.status === 401) { setAdminRole(false); return; }
+                const res = await adminPost('/api/manual_count', { target, delta });
+                if (!res) return;
                 const d = await res.json();
                 document.getElementById('c_in').innerText = d.in;
                 document.getElementById('c_out').innerText = d.out;
@@ -1126,8 +1133,7 @@ async def index():
 
             async function resetCounts() {
                 if (confirm('Bạn có chắc muốn đưa toàn bộ số đếm Vào/Ra/Trong phòng về 0?')) {
-                    const res = await fetch('/api/reset_counts', { method: 'POST' });
-                    if (res.status === 401) setAdminRole(false);
+                    await adminPost('/api/reset_counts');
                 }
             }
 
