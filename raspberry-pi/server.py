@@ -1,5 +1,8 @@
+from dotenv import load_dotenv
+load_dotenv()  # Nạp biến từ file .env
+
 from picamera2 import Picamera2
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response, HTTPException, Depends
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 from contextlib import asynccontextmanager
@@ -10,6 +13,9 @@ import asyncio
 import struct
 import json
 import os
+import hmac
+import hashlib
+import secrets
 import time
 import datetime
 import threading
@@ -17,8 +23,19 @@ import queue
 import uvicorn
 from collections import deque
 
-CLOUD_IP = "100.83.225.124"
+# --- NẠP CẤU HÌNH TỪ BIẾN MÔI TRƯỜNG (.env) ---
+CLOUD_IP = os.getenv("CLOUD_IP", "127.0.0.1")
+WS_TOKEN = os.getenv("WS_TOKEN", "")
 WS_URL = f"ws://{CLOUD_IP}:8000/ws"
+
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")
+if not ADMIN_PASSWORD:
+    raise RuntimeError("Thiếu biến môi trường ADMIN_PASSWORD trong file .env!")
+
+SECRET_KEY = os.getenv("SECRET_KEY") or secrets.token_hex(32)
+COOKIE_NAME = "pi_admin_session"
+SESSION_TTL = 86400 * 7  # 7 ngày
+
 DISPLAY_W, DISPLAY_H = 640, 480
 SEND_W, SEND_H = 320, 240
 MAX_IN_FLIGHT = 2
@@ -26,6 +43,55 @@ STATE_FILE = "pi_counter_state.json"
 
 stop_event = threading.Event()
 settings_lock = threading.Lock()
+
+# --- CHỐNG BRUTE-FORCE ĐĂNG NHẬP ---
+login_attempts: dict[str, list] = {}  # ip -> [fail_count, lock_until_timestamp]
+login_lock = threading.Lock()
+MAX_FAIL_ATTEMPTS = 5
+LOCKOUT_SECONDS = 300
+
+def check_rate_limit(ip: str):
+    now = time.time()
+    with login_lock:
+        record = login_attempts.get(ip)
+        if record and record[1] > now:
+            remain = int(record[1] - now)
+            raise HTTPException(status_code=429, detail=f"Thử sai quá nhiều lần. Vui lòng đợi {remain}s.")
+
+def record_login_failure(ip: str):
+    now = time.time()
+    with login_lock:
+        count, _ = login_attempts.get(ip, [0, 0])
+        count += 1
+        lock_until = (now + LOCKOUT_SECONDS) if count >= MAX_FAIL_ATTEMPTS else 0
+        login_attempts[ip] = [count, lock_until]
+
+def clear_login_failure(ip: str):
+    with login_lock:
+        login_attempts.pop(ip, None)
+
+# --- XÁC THỰC TOKEN CÓ THỜI HẠN (HMAC-SHA256) ---
+def create_session_token() -> str:
+    expires_at = str(int(time.time()) + SESSION_TTL)
+    sig = hmac.new(SECRET_KEY.encode(), f"admin:{expires_at}".encode(), hashlib.sha256).hexdigest()
+    return f"{expires_at}.{sig}"
+
+def is_admin_request(request: Request) -> bool:
+    token = request.cookies.get(COOKIE_NAME)
+    if not token or "." not in token:
+        return False
+    expires_at, sig = token.split(".", 1)
+    if not expires_at.isdigit() or int(expires_at) < int(time.time()):
+        return False
+    expected_sig = hmac.new(SECRET_KEY.encode(), f"admin:{expires_at}".encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, expected_sig)
+
+def require_admin(request: Request):
+    # Chống CSRF: bắt buộc request POST phải đi kèm custom header từ fetch()
+    if request.headers.get("X-Requested-With") != "XMLHttpRequest":
+        raise HTTPException(status_code=403, detail="Invalid CSRF header")
+    if not is_admin_request(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 # --- QUẢN LÝ LƯU TRỮ TRẠNG THÁI ---
 def load_saved_state():
@@ -215,22 +281,21 @@ cam_config = picam2.create_video_configuration(
 picam2.configure(cam_config)
 
 camera_active = False
-manual_override_period = None  # Lưu khung trạng thái (True=đêm, False=ngày) nếu người dùng bấm tay
+manual_override_period = None
 camera_lock = threading.Lock()
 ws_connected = False
 
 def is_sleep_hours() -> bool:
-    """Trả về True nếu hiện tại nằm trong khung 18:00 tối -> 05:59 sáng"""
     hour = datetime.datetime.now().hour
     return hour >= 18 or hour < 6
 
 def build_standby_frame() -> bytes:
     img = np.zeros((DISPLAY_H, DISPLAY_W, 3), dtype=np.uint8)
     img[:] = (19, 26, 42)
-    cv2.putText(img, "CAMERA DANG TAT (NGHI 18:00 - 06:00)", (95, 220),
+    cv2.putText(img, "CAMERA DANG TAT (NGHI 18:00 - 06:00)", (95, 225),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.72, (56, 189, 248), 2)
-    cv2.putText(img, "Nhan nut 'Bat Camera' tren web de mo thu cong", (110, 260),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.55, (148, 163, 184), 1)
+    cv2.putText(img, "Tu dong bat lai luc 06:00 sang", (165, 265),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.58, (148, 163, 184), 1)
     _, buf = cv2.imencode('.jpg', img, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
     return buf.tobytes()
 
@@ -269,22 +334,18 @@ def set_camera_power(turn_on: bool, reset_on_off: bool = False):
                 counter.reset_counts()
                 print("[Counter] Đã tự động reset số đếm về 0.")
         elif not turn_on and not camera_active:
-            # Trường hợp mới khởi động máy trong khung giờ nghỉ 18h-6h
             with frame_lock:
                 latest_drawn_frame = STANDBY_FRAME_BYTES
             new_frame_event.set()
             if reset_on_off:
                 counter.reset_counts()
 
-# --- KIỂM TRA KHUNG GIỜ NGAY KHI KHỞI ĐỘNG ---
 with settings_lock:
     init_sched = config_state["auto_schedule"]
 
 if init_sched and is_sleep_hours():
-    print(f"[{time.strftime('%H:%M:%S')}] Khởi động trong khung giờ nghỉ (18:00-06:00) -> Tắt camera & Reset.")
     set_camera_power(False, reset_on_off=True)
 else:
-    print(f"[{time.strftime('%H:%M:%S')}] Khởi động trong khung giờ hoạt động -> Bật camera.")
     set_camera_power(True)
 
 # --- QUẢN LÝ THỐNG KÊ & LỊCH TỰ ĐỘNG ---
@@ -316,8 +377,6 @@ def stats_and_schedule_worker():
             auto_sched = config_state["auto_schedule"]
 
         current_sleep = is_sleep_hours()
-
-        # Nếu đã chuyển sang ca mới (ví dụ từ đêm sang 06:00 sáng hoặc ngày sang 18:00 tối), hủy chế độ ép tay
         if manual_override_period is not None and manual_override_period != current_sleep:
             manual_override_period = None
 
@@ -344,13 +403,13 @@ async def ws_client_loop():
         try:
             async with websockets.connect(
                 WS_URL,
+                additional_headers={"Authorization": f"Bearer {WS_TOKEN}"},
                 ping_interval=10,
                 ping_timeout=10,
                 max_size=2**20,
                 compression=None
             ) as ws:
                 ws_connected = True
-                print("Đã kết nối WebSocket tới Cloud Server!")
                 in_flight = asyncio.Semaphore(MAX_IN_FLIGHT)
 
                 async def send_loop():
@@ -401,7 +460,6 @@ async def ws_client_loop():
         except Exception as e:
             ws_connected = False
             if not stop_event.is_set():
-                print(f"Mất kết nối WebSocket ({e}), thử lại sau 1s...")
                 record_loss(1)
                 await asyncio.sleep(1.0)
         finally:
@@ -466,12 +524,11 @@ def camera_capture_worker():
 
             with counter.lock:
                 c_in, c_out, c_room = counter.total_in, counter.total_out, counter.in_room
-            with stats_lock:
-                e2e_ms = latest_e2e_ms
 
-            info_text = f"IN: {c_in}  |  OUT: {c_out}  |  ROOM: {c_room}  |  {e2e_ms}ms"
+            # Chỉ hiển thị số đếm cơ bản lên góc ảnh (không lộ thông số kỹ thuật)
+            info_text = f"IN: {c_in}   |   OUT: {c_out}   |   IN ROOM: {c_room}"
             cv2.rectangle(frame, (0, DISPLAY_H - 34), (DISPLAY_W, DISPLAY_H), (15, 23, 42), -1)
-            cv2.putText(frame, info_text, (14, DISPLAY_H - 11),
+            cv2.putText(frame, info_text, (16, DISPLAY_H - 11),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (226, 232, 240), 2)
 
             _, buffer = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 72])
@@ -505,7 +562,10 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
-# --- API ĐIỀU KHIỂN & LUỒNG VIDEO ---
+# --- MODELS & API XÁC THỰC ---
+class LoginRequest(BaseModel):
+    password: str
+
 class SettingsUpdate(BaseModel):
     flip_camera: bool | None = None
     swap_direction: bool | None = None
@@ -519,15 +579,40 @@ class ManualCountUpdate(BaseModel):
     target: str
     delta: int
 
-@app.post("/api/camera_power")
+@app.post("/api/login")
+async def login(data: LoginRequest, request: Request, response: Response):
+    client_ip = request.client.host if request.client else "unknown"
+    check_rate_limit(client_ip)
+
+    if hmac.compare_digest(data.password, ADMIN_PASSWORD):
+        clear_login_failure(client_ip)
+        response.set_cookie(
+            key=COOKIE_NAME,
+            value=create_session_token(),
+            httponly=True,
+            samesite="strict",
+            max_age=SESSION_TTL
+        )
+        return {"status": "ok"}
+
+    record_login_failure(client_ip)
+    await asyncio.sleep(1.0)  # Làm chậm phản hồi khi nhập sai
+    raise HTTPException(status_code=401, detail="Sai mật khẩu quản trị!")
+
+@app.post("/api/logout")
+async def logout(response: Response):
+    response.delete_cookie(COOKIE_NAME)
+    return {"status": "ok"}
+
+# --- API QUẢN TRỊ (YÊU CẦU ĐĂNG NHẬP) ---
+@app.post("/api/camera_power", dependencies=[Depends(require_admin)])
 async def toggle_camera_power(data: CameraPowerUpdate):
     global manual_override_period
-    # Ghi nhận người dùng đã bấm tay trong khung giờ hiện tại để lịch không tự ghi đè
     manual_override_period = is_sleep_hours()
     set_camera_power(data.turn_on, reset_on_off=(not data.turn_on))
     return {"camera_active": camera_active}
 
-@app.post("/api/settings")
+@app.post("/api/settings", dependencies=[Depends(require_admin)])
 async def update_settings(data: SettingsUpdate):
     global manual_override_period
     with settings_lock:
@@ -541,47 +626,60 @@ async def update_settings(data: SettingsUpdate):
             config_state["line_x"] = max(40, min(DISPLAY_W - 40, data.line_x))
         if data.auto_schedule is not None:
             config_state["auto_schedule"] = data.auto_schedule
-            manual_override_period = None  # Áp dụng ngay lập tức khi bật/tắt lịch
+            manual_override_period = None
         cfg = dict(config_state)
     persist_state()
     return cfg
 
-@app.post("/api/manual_count")
+@app.post("/api/manual_count", dependencies=[Depends(require_admin)])
 async def manual_count(data: ManualCountUpdate):
     if data.target in ("in", "out", "room"):
         counter.adjust_manual(data.target, data.delta)
     with counter.lock:
         return {"in": counter.total_in, "out": counter.total_out, "room": counter.in_room}
 
-@app.post("/api/reset_counts")
+@app.post("/api/reset_counts", dependencies=[Depends(require_admin)])
 async def reset_counts():
     counter.reset_counts()
     with boxes_lock:
         latest_boxes.clear()
     return {"status": "ok"}
 
+# --- API DỮ LIỆU CHUNG (PHÂN QUYỀN DỮ LIỆU TRẢ VỀ) ---
 @app.get("/api/dashboard_data")
-async def get_dashboard_data():
-    with stats_lock:
-        hist = list(stats_history)
-        e2e = latest_e2e_ms
-        fps = hist[-1]["fps"] if hist else 0
+async def get_dashboard_data(request: Request):
+    admin = is_admin_request(request)
     with counter.lock:
         c_in, c_out, c_room = counter.total_in, counter.total_out, counter.in_room
     with settings_lock:
         cfg = dict(config_state)
-    return {
+
+    # Dữ liệu công khai cho mọi người trong phòng lab
+    payload = {
+        "is_admin": admin,
         "in": c_in,
         "out": c_out,
         "room": c_room,
-        "fps": fps,
-        "e2e_ms": e2e,
         "camera_active": camera_active,
-        "ws_connected": ws_connected,
         "server_time": time.strftime("%H:%M:%S"),
-        "config": cfg,
-        "history": hist
+        "swap_direction": cfg["swap_direction"]
     }
+
+    # Chỉ gửi thông số FPS, độ trễ, biểu đồ và cấu hình chi tiết khi đã đăng nhập
+    if admin:
+        with stats_lock:
+            hist = list(stats_history)
+            e2e = latest_e2e_ms
+            fps = hist[-1]["fps"] if hist else 0
+        payload.update({
+            "fps": fps,
+            "e2e_ms": e2e,
+            "ws_connected": ws_connected,
+            "config": cfg,
+            "history": hist
+        })
+
+    return payload
 
 def generate_mjpeg():
     while not stop_event.is_set():
@@ -605,7 +703,7 @@ async def index():
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Edge-Cloud People Counter</title>
+        <title>Lab Room Monitor — Đếm Người AI</title>
         <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
         <style>
             :root {
@@ -635,7 +733,7 @@ async def index():
             }
             .title-group h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
             .title-group p { font-size: 13px; color: var(--text-muted); margin-top: 2px; }
-            .badges { display: flex; gap: 10px; flex-wrap: wrap; }
+            .badges { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
             .badge {
                 display: inline-flex; align-items: center; gap: 6px;
                 background: var(--bg-card); border: 1px solid var(--border);
@@ -644,6 +742,17 @@ async def index():
             .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-red); }
             .dot.on { background: var(--accent-green); box-shadow: 0 0 8px var(--accent-green); }
 
+            .auth-btn {
+                background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.4);
+                color: var(--accent-blue); padding: 6px 14px; border-radius: 999px;
+                font-size: 12px; font-weight: 600; cursor: pointer; transition: 0.15s;
+            }
+            .auth-btn:hover { background: rgba(56, 189, 248, 0.25); }
+            .auth-btn.logged {
+                background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5;
+            }
+
+            /* Bố cục cho khách (gọn gàng) và Admin (2 cột đầy đủ) */
             .grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 20px; }
             @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
 
@@ -666,15 +775,15 @@ async def index():
             .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
             .kpi-box {
                 background: var(--bg-elevated); border: 1px solid var(--border);
-                border-radius: 12px; padding: 14px 10px; text-align: center;
+                border-radius: 12px; padding: 16px 10px; text-align: center;
             }
             .kpi-label { font-size: 11px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; }
-            .kpi-val { font-size: 30px; font-weight: 800; margin: 6px 0 10px; font-variant-numeric: tabular-nums; }
+            .kpi-val { font-size: 32px; font-weight: 800; margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
             .c-green { color: var(--accent-green); }
             .c-amber { color: var(--accent-amber); }
             .c-blue { color: var(--accent-blue); }
 
-            .step-btns { display: flex; justify-content: center; gap: 8px; }
+            .step-btns { display: flex; justify-content: center; gap: 8px; margin-top: 8px; }
             .step-btns button {
                 width: 34px; height: 28px; border-radius: 6px; border: 1px solid var(--border);
                 background: var(--bg-card); color: var(--text-main); font-size: 16px; font-weight: bold;
@@ -682,7 +791,7 @@ async def index():
             }
             .step-btns button:hover { background: #29354d; }
 
-            .perf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+            .perf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
             .perf-box {
                 background: var(--bg-elevated); border: 1px solid var(--border);
                 border-radius: 10px; padding: 12px; display: flex; justify-content: space-between; align-items: center;
@@ -709,19 +818,46 @@ async def index():
             }
             .btn.danger:hover { background: rgba(239, 68, 68, 0.22); }
             .note { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+
+            /* Ẩn mặc định các thành phần chỉ dành cho Admin */
+            .admin-only { display: none !important; }
+            body.is-admin .admin-only { display: flex !important; }
+            body.is-admin .admin-only.block { display: block !important; }
+            body.is-admin .admin-only.grid-box { display: grid !important; }
+
+            /* Modal Đăng nhập */
+            .modal-backdrop {
+                display: none; position: fixed; inset: 0; background: rgba(5, 8, 15, 0.75);
+                backdrop-filter: blur(4px); z-index: 50; justify-content: center; align-items: center;
+            }
+            .modal-backdrop.open { display: flex; }
+            .modal {
+                background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
+                padding: 24px; width: 100%; max-width: 360px; box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+            }
+            .modal h3 { font-size: 17px; margin-bottom: 6px; }
+            .modal p { font-size: 13px; color: var(--text-muted); margin-bottom: 16px; }
+            .modal input[type=password] {
+                width: 100%; padding: 11px 12px; border-radius: 8px; border: 1px solid var(--border);
+                background: var(--bg-body); color: var(--text-main); font-size: 14px; margin-bottom: 12px;
+            }
+            .modal input[type=password]:focus { outline: none; border-color: var(--accent-blue); }
+            .modal-actions { display: flex; gap: 10px; }
+            .err-msg { color: #fca5a5; font-size: 12px; margin-bottom: 10px; display: none; }
         </style>
     </head>
     <body>
         <div class="container">
             <header>
                 <div class="title-group">
-                    <h1>Hệ Thống Giám Sát & Đếm Người AI</h1>
-                    <p>Kiến trúc Edge–Cloud WebSocket • Tự động lưu trữ trạng thái</p>
+                    <h1>Giám Sát Phòng Lab</h1>
+                    <p id="role_subtitle">Chế độ xem công khai • Cập nhật thời gian thực</p>
                 </div>
                 <div class="badges">
                     <div class="badge"><span class="dot" id="dot_cam"></span><span id="txt_cam">Camera: --</span></div>
-                    <div class="badge"><span class="dot" id="dot_ws"></span><span id="txt_ws">Cloud AI: --</span></div>
+                    <div class="badge admin-only"><span class="dot" id="dot_ws"></span><span id="txt_ws">Cloud AI: --</span></div>
                     <div class="badge">🕒 <span id="srv_time">--:--:--</span></div>
+                    <button class="auth-btn" id="btn_auth" onclick="handleAuthClick()">🔒 Quản trị viên</button>
                 </div>
             </header>
 
@@ -729,7 +865,7 @@ async def index():
                 <div style="display:flex; flex-direction:column; gap:16px;">
                     <div class="card">
                         <div class="card-header">
-                            <span>Luồng Video Trực Tiếp</span>
+                            <span>Camera Trực Tiếp</span>
                             <span id="dir_badge" style="color:var(--accent-green)">Trái: TRONG | Phải: NGOÀI</span>
                         </div>
                         <div class="video-wrap">
@@ -737,7 +873,7 @@ async def index():
                         </div>
                     </div>
 
-                    <div class="card">
+                    <div class="card admin-only block">
                         <div class="card-header"><span>Hiệu Suất Truyền Tải AI (60s gần nhất)</span></div>
                         <canvas id="lossChart" height="95"></canvas>
                     </div>
@@ -745,12 +881,12 @@ async def index():
 
                 <div class="right-col">
                     <div class="card">
-                        <div class="card-header"><span>Thống Kê & Hiệu Chỉnh Tay</span></div>
+                        <div class="card-header"><span>Số Lượng Người Hiện Tại</span></div>
                         <div class="kpi-grid">
                             <div class="kpi-box">
                                 <div class="kpi-label">Vào (IN)</div>
                                 <div class="kpi-val c-green" id="c_in">0</div>
-                                <div class="step-btns">
+                                <div class="step-btns admin-only">
                                     <button onclick="manualAdjust('in', -1)" title="Giảm 1">−</button>
                                     <button onclick="manualAdjust('in', 1)" title="Tăng 1">+</button>
                                 </div>
@@ -758,7 +894,7 @@ async def index():
                             <div class="kpi-box">
                                 <div class="kpi-label">Ra (OUT)</div>
                                 <div class="kpi-val c-amber" id="c_out">0</div>
-                                <div class="step-btns">
+                                <div class="step-btns admin-only">
                                     <button onclick="manualAdjust('out', -1)" title="Giảm 1">−</button>
                                     <button onclick="manualAdjust('out', 1)" title="Tăng 1">+</button>
                                 </div>
@@ -766,14 +902,14 @@ async def index():
                             <div class="kpi-box">
                                 <div class="kpi-label">Trong Phòng</div>
                                 <div class="kpi-val c-blue" id="c_room">0</div>
-                                <div class="step-btns">
+                                <div class="step-btns admin-only">
                                     <button onclick="manualAdjust('room', -1)" title="Giảm 1">−</button>
                                     <button onclick="manualAdjust('room', 1)" title="Tăng 1">+</button>
                                 </div>
                             </div>
                         </div>
 
-                        <div class="perf-grid" style="margin-top:12px;">
+                        <div class="perf-grid admin-only grid-box">
                             <div class="perf-box">
                                 <span>Tốc độ AI</span>
                                 <strong class="c-green" id="fps">0 FPS</strong>
@@ -785,8 +921,8 @@ async def index():
                         </div>
                     </div>
 
-                    <div class="card">
-                        <div class="card-header"><span>Cấu Hình & Điều Khiển</span></div>
+                    <div class="card admin-only block">
+                        <div class="card-header"><span>Cấu Hình & Điều Khiển Hệ Thống</span></div>
                         <div class="control-group">
                             <div>
                                 <div class="slider-header">
@@ -809,7 +945,7 @@ async def index():
                                 <button class="btn danger" onclick="resetCounts()">Reset Toàn Bộ Số Đếm Về 0</button>
                             </div>
                             <p class="note">
-                                • Khung <b>18:00–06:00</b>: Tự tắt camera & reset số đếm. Bạn vẫn có thể bấm nút <b>Bật Camera</b> ở trên để dùng thủ công bất cứ lúc nào.
+                                • Khung <b>18:00–06:00</b>: Tự tắt camera & reset số đếm. Bạn có thể bấm nút <b>Bật Camera</b> ở trên để dùng thủ công.
                             </p>
                         </div>
                     </div>
@@ -817,7 +953,24 @@ async def index():
             </div>
         </div>
 
+        <!-- Modal Đăng Nhập -->
+        <div class="modal-backdrop" id="login_modal">
+            <div class="modal">
+                <h3>Đăng Nhập Quản Trị</h3>
+                <p>Nhập mật khẩu quản trị viên để mở khóa điều khiển và thông số hệ thống.</p>
+                <form onsubmit="submitLogin(event)">
+                    <input type="password" id="admin_pwd" placeholder="Mật khẩu quản trị..." required />
+                    <div class="err-msg" id="login_err">Mật khẩu không chính xác!</div>
+                    <div class="modal-actions">
+                        <button type="button" class="btn" style="flex:1" onclick="closeModal()">Hủy</button>
+                        <button type="submit" class="btn active" style="flex:1">Đăng nhập</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
         <script>
+            let isAdmin = false;
             let currentCfg = { flip_camera: true, swap_direction: false, line_x: 320, auto_schedule: true };
             let isCamActive = true;
             let sliderDragging = false;
@@ -842,12 +995,66 @@ async def index():
                 }
             });
 
+            function setAdminRole(adminState) {
+                isAdmin = adminState;
+                document.body.classList.toggle('is-admin', isAdmin);
+                const btnAuth = document.getElementById('btn_auth');
+                const sub = document.getElementById('role_subtitle');
+                if (isAdmin) {
+                    btnAuth.innerText = '🔓 Đăng xuất Admin';
+                    btnAuth.classList.add('logged');
+                    sub.innerText = 'Chế độ Quản trị viên • Toàn quyền điều khiển';
+                } else {
+                    btnAuth.innerText = '🔒 Quản trị viên';
+                    btnAuth.classList.remove('logged');
+                    sub.innerText = 'Chế độ xem công khai • Cập nhật thời gian thực';
+                }
+            }
+
+            function handleAuthClick() {
+                if (isAdmin) {
+                    logoutAdmin();
+                } else {
+                    document.getElementById('login_err').style.display = 'none';
+                    document.getElementById('admin_pwd').value = '';
+                    document.getElementById('login_modal').classList.add('open');
+                    setTimeout(() => document.getElementById('admin_pwd').focus(), 50);
+                }
+            }
+
+            function closeModal() {
+                document.getElementById('login_modal').classList.remove('open');
+            }
+
+            async function submitLogin(e) {
+                e.preventDefault();
+                const pwd = document.getElementById('admin_pwd').value;
+                const res = await fetch('/api/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ password: pwd })
+                });
+                if (res.ok) {
+                    closeModal();
+                    setAdminRole(true);
+                    refreshData();
+                } else {
+                    document.getElementById('login_err').style.display = 'block';
+                }
+            }
+
+            async function logoutAdmin() {
+                await fetch('/api/logout', { method: 'POST' });
+                setAdminRole(false);
+            }
+
             async function postSettings(payload) {
                 const res = await fetch('/api/settings', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload)
                 });
+                if (res.status === 401) { setAdminRole(false); return; }
                 currentCfg = await res.json();
                 syncUI();
             }
@@ -858,6 +1065,7 @@ async def index():
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ turn_on: !isCamActive })
                 });
+                if (res.status === 401) { setAdminRole(false); return; }
                 const d = await res.json();
                 isCamActive = d.camera_active;
                 syncUI();
@@ -869,6 +1077,7 @@ async def index():
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ target, delta })
                 });
+                if (res.status === 401) { setAdminRole(false); return; }
                 const d = await res.json();
                 document.getElementById('c_in').innerText = d.in;
                 document.getElementById('c_out').innerText = d.out;
@@ -876,6 +1085,11 @@ async def index():
             }
 
             function syncUI() {
+                const dirText = currentCfg.swap_direction ? 'Trái: NGOÀI | Phải: TRONG' : 'Trái: TRONG | Phải: NGOÀI';
+                document.getElementById('dir_badge').innerText = dirText;
+
+                if (!isAdmin) return;
+
                 const btnCam = document.getElementById('btn_cam');
                 btnCam.innerText = isCamActive ? '🟢 Camera Đang BẬT (Bấm để Tắt)' : '🟡 Camera Đang TẮT (Bấm để Bật thủ công)';
                 btnCam.classList.toggle('active', isCamActive);
@@ -884,9 +1098,6 @@ async def index():
                 const btnFlip = document.getElementById('btn_flip');
                 btnFlip.innerText = currentCfg.flip_camera ? 'Xoay 180°: BẬT' : 'Xoay 180°: TẮT';
                 btnFlip.classList.toggle('active', currentCfg.flip_camera);
-
-                const dirText = currentCfg.swap_direction ? 'Trái: NGOÀI | Phải: TRONG' : 'Trái: TRONG | Phải: NGOÀI';
-                document.getElementById('dir_badge').innerText = dirText;
 
                 const btnSched = document.getElementById('btn_sched');
                 btnSched.innerText = currentCfg.auto_schedule
@@ -915,7 +1126,8 @@ async def index():
 
             async function resetCounts() {
                 if (confirm('Bạn có chắc muốn đưa toàn bộ số đếm Vào/Ra/Trong phòng về 0?')) {
-                    await fetch('/api/reset_counts', { method: 'POST' });
+                    const res = await fetch('/api/reset_counts', { method: 'POST' });
+                    if (res.status === 401) setAdminRole(false);
                 }
             }
 
@@ -923,27 +1135,36 @@ async def index():
                 try {
                     const res = await fetch('/api/dashboard_data');
                     const d = await res.json();
+
+                    if (d.is_admin !== isAdmin) {
+                        setAdminRole(d.is_admin);
+                    }
+
                     document.getElementById('c_in').innerText = d.in;
                     document.getElementById('c_out').innerText = d.out;
                     document.getElementById('c_room').innerText = d.room;
-                    document.getElementById('fps').innerText = d.fps + ' FPS';
-                    document.getElementById('e2e').innerText = d.e2e_ms + ' ms';
                     document.getElementById('srv_time').innerText = d.server_time;
 
                     isCamActive = d.camera_active;
                     document.getElementById('dot_cam').classList.toggle('on', d.camera_active);
                     document.getElementById('txt_cam').innerText = d.camera_active ? 'Camera: Hoạt động' : 'Camera: Đang nghỉ';
 
-                    document.getElementById('dot_ws').classList.toggle('on', d.ws_connected);
-                    document.getElementById('txt_ws').innerText = d.ws_connected ? 'Cloud AI: Đã kết nối' : 'Cloud AI: Mất kết nối';
+                    currentCfg.swap_direction = d.swap_direction;
 
-                    currentCfg = d.config;
+                    if (d.is_admin) {
+                        document.getElementById('fps').innerText = d.fps + ' FPS';
+                        document.getElementById('e2e').innerText = d.e2e_ms + ' ms';
+                        document.getElementById('dot_ws').classList.toggle('on', d.ws_connected);
+                        document.getElementById('txt_ws').innerText = d.ws_connected ? 'Cloud AI: Đã kết nối' : 'Cloud AI: Mất kết nối';
+
+                        currentCfg = d.config;
+                        chart.data.labels = d.history.map(h => h.time);
+                        chart.data.datasets[0].data = d.history.map(h => h.fps);
+                        chart.data.datasets[1].data = d.history.map(h => h.lost);
+                        chart.update();
+                    }
+
                     syncUI();
-
-                    chart.data.labels = d.history.map(h => h.time);
-                    chart.data.datasets[0].data = d.history.map(h => h.fps);
-                    chart.data.datasets[1].data = d.history.map(h => h.lost);
-                    chart.update();
                 } catch (e) {}
             }
             setInterval(refreshData, 500);

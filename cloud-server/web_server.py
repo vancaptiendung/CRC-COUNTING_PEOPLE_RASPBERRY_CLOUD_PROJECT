@@ -110,8 +110,20 @@ def run_yolo_sync(frame_id: int, contents: bytes, draw_preview: bool):
         "objects": detected_objects
     }
 
+from dotenv import load_dotenv
+load_dotenv()
+import os, hmac
+
+WS_TOKEN = os.getenv("WS_TOKEN", "")
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    auth_header = websocket.headers.get("authorization", "")
+    expected = f"Bearer {WS_TOKEN}"
+    if WS_TOKEN and not hmac.compare_digest(auth_header, expected):
+        await websocket.close(code=1008)  # Policy Violation
+        return
+
     await websocket.accept()
     loop = asyncio.get_running_loop()
     try:
