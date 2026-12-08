@@ -4,3 +4,7 @@
 __pycache__/
 ai-env/
 ai-env/*
+*.db
+*.db-*
+logs/
+*.log*

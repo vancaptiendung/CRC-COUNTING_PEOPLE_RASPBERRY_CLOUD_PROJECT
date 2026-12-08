@@ -2,15 +2,20 @@ from dotenv import load_dotenv
 load_dotenv()  # Nạp biến từ file .env
 
 from picamera2 import Picamera2
-from fastapi import FastAPI, Request, Response, HTTPException, Depends
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi import FastAPI, Request, Response, HTTPException, Depends, Query
+from fastapi.responses import HTMLResponse, StreamingResponse, PlainTextResponse
 from pydantic import BaseModel
 from contextlib import asynccontextmanager
+from logging.handlers import RotatingFileHandler
+import logging
 import cv2
 import numpy as np
 import websockets
 import asyncio
+import sqlite3
 import struct
+import csv
+import io
 import json
 import os
 import hmac
@@ -40,12 +45,157 @@ DISPLAY_W, DISPLAY_H = 640, 480
 SEND_W, SEND_H = 320, 240
 MAX_IN_FLIGHT = 2
 STATE_FILE = "pi_counter_state.json"
+DB_FILE = "pi_history.db"
+LOG_DIR = "logs"
+SYSTEM_LOG_FILE = os.path.join(LOG_DIR, "system.log")
 
 stop_event = threading.Event()
 settings_lock = threading.Lock()
+db_lock = threading.Lock()
+
+# --- LỚP 2: CẤU HÌNH SYSTEM LOGGING CHUẨN (ROTATING FILE) ---
+os.makedirs(LOG_DIR, exist_ok=True)
+sys_logger = logging.getLogger("EdgeCounter")
+sys_logger.setLevel(logging.INFO)
+sys_logger.propagate = False
+
+if not sys_logger.handlers:
+    log_formatter = logging.Formatter(
+        fmt="%(asctime)s [%(levelname)s] %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S"
+    )
+    # Giới hạn 5MB/file, lưu tối đa 3 bản sao lưu để bảo vệ thẻ nhớ SD
+    file_handler = RotatingFileHandler(
+        SYSTEM_LOG_FILE, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"
+    )
+    file_handler.setFormatter(log_formatter)
+
+    console_handler = logging.StreamHandler()
+    console_handler.setFormatter(log_formatter)
+
+    sys_logger.addHandler(file_handler)
+    sys_logger.addHandler(console_handler)
+
+# --- LỚP 1: CƠ SỞ DỮ LIỆU SQLITE (NGHIỆP VỤ & KIỂM TOÁN) ---
+def init_db():
+    with db_lock:
+        conn = sqlite3.connect(DB_FILE)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        # Bảng 1: Chỉ lưu dữ liệu ra/vào phục vụ thống kê & xuất báo cáo
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS traffic_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                log_date TEXT NOT NULL,
+                log_time TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                in_count INTEGER NOT NULL,
+                out_count INTEGER NOT NULL,
+                room_count INTEGER NOT NULL
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_traffic_date ON traffic_logs(log_date);")
+
+        # Bảng 2: Nhật ký kiểm toán thao tác của Admin & lịch vận hành
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                log_date TEXT NOT NULL,
+                log_time TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                action TEXT NOT NULL
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_date ON audit_logs(log_date);")
+
+        # Bảng 3: Tổng kết chốt sổ cuối ngày (18:00)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS daily_summaries (
+                log_date TEXT PRIMARY KEY,
+                total_in INTEGER NOT NULL,
+                total_out INTEGER NOT NULL,
+                remaining_room INTEGER NOT NULL,
+                disconnect_count INTEGER NOT NULL,
+                archived_at TEXT NOT NULL
+            )
+        """)
+        conn.commit()
+        conn.close()
+
+init_db()
+
+def record_traffic_event(event_type: str, detail: str, c_in: int, c_out: int, c_room: int):
+    """Ghi sự kiện đếm người (IN / OUT / MANUAL) vào SQLite"""
+    try:
+        now = datetime.datetime.now()
+        with db_lock:
+            conn = sqlite3.connect(DB_FILE)
+            conn.execute(
+                "INSERT INTO traffic_logs (log_date, log_time, event_type, detail, in_count, out_count, room_count) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (now.strftime("%Y-%m-%d"), now.strftime("%H:%M:%S"), event_type, detail, c_in, c_out, c_room)
+            )
+            conn.commit()
+            conn.close()
+    except Exception as e:
+        sys_logger.error(f"Lỗi ghi traffic_logs vào SQLite: {e}")
+
+def record_audit_event(actor: str, action: str):
+    """Ghi nhật ký kiểm toán thay đổi cấu hình / vận hành"""
+    try:
+        now = datetime.datetime.now()
+        with db_lock:
+            conn = sqlite3.connect(DB_FILE)
+            conn.execute(
+                "INSERT INTO audit_logs (log_date, log_time, actor, action) VALUES (?, ?, ?, ?)",
+                (now.strftime("%Y-%m-%d"), now.strftime("%H:%M:%S"), actor, action)
+            )
+            conn.commit()
+            conn.close()
+    except Exception as e:
+        sys_logger.error(f"Lỗi ghi audit_logs vào SQLite: {e}")
+
+def count_today_disconnects(target_date: str) -> int:
+    """Đếm số lần mất kết nối mạng trong ngày từ file system.log"""
+    count = 0
+    try:
+        if os.path.exists(SYSTEM_LOG_FILE):
+            with open(SYSTEM_LOG_FILE, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if line.startswith(target_date) and "Mất kết nối Cloud AI" in line:
+                        count += 1
+    except Exception:
+        pass
+    return count
+
+def archive_daily_summary(c_in: int, c_out: int, c_room: int, target_date: str | None = None):
+    """Chốt sổ tổng kết cuối ngày vào SQLite trước khi reset lúc 18:00"""
+    try:
+        now = datetime.datetime.now()
+        if not target_date:
+            target_date = now.strftime("%Y-%m-%d")
+        archived_at = now.strftime("%Y-%m-%d %H:%M:%S")
+        disc_count = count_today_disconnects(target_date)
+
+        with db_lock:
+            conn = sqlite3.connect(DB_FILE)
+            conn.execute("""
+                INSERT INTO daily_summaries (log_date, total_in, total_out, remaining_room, disconnect_count, archived_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(log_date) DO UPDATE SET
+                    total_in = excluded.total_in,
+                    total_out = excluded.total_out,
+                    remaining_room = excluded.remaining_room,
+                    disconnect_count = excluded.disconnect_count,
+                    archived_at = excluded.archived_at
+            """, (target_date, c_in, c_out, c_room, disc_count, archived_at))
+            conn.commit()
+            conn.close()
+        sys_logger.info(f"Đã chốt sổ ngày {target_date}: IN={c_in}, OUT={c_out}, ROOM={c_room}, Mất mạng={disc_count}")
+    except Exception as e:
+        sys_logger.error(f"Lỗi chốt sổ cuối ngày: {e}")
 
 # --- CHỐNG BRUTE-FORCE ĐĂNG NHẬP ---
-login_attempts: dict[str, list] = {}  # ip -> [fail_count, lock_until_timestamp]
+login_attempts: dict[str, list] = {}
 login_lock = threading.Lock()
 MAX_FAIL_ATTEMPTS = 5
 LOCKOUT_SECONDS = 300
@@ -87,7 +237,6 @@ def is_admin_request(request: Request) -> bool:
     return hmac.compare_digest(sig, expected_sig)
 
 def require_admin(request: Request):
-    # Chống CSRF: bắt buộc request POST phải đi kèm custom header từ fetch()
     if request.headers.get("X-Requested-With") != "XMLHttpRequest":
         raise HTTPException(status_code=403, detail="Invalid CSRF header")
     if not is_admin_request(request):
@@ -110,7 +259,7 @@ def load_saved_state():
                 saved = json.load(f)
                 default_state.update(saved)
         except Exception as e:
-            print(f"Không thể đọc file cấu hình cũ: {e}")
+            sys_logger.warning(f"Không thể đọc file cấu hình cũ: {e}")
     return default_state
 
 saved_data = load_saved_state()
@@ -138,7 +287,7 @@ def persist_state():
             json.dump(data, f, indent=2)
         os.replace(tmp_file, STATE_FILE)
     except Exception as e:
-        print(f"Lỗi lưu trạng thái: {e}")
+        sys_logger.error(f"Lỗi lưu trạng thái xuống JSON: {e}")
 
 # --- CLASS ĐẾM NGƯỜI THEO QUÁN TÍNH ---
 class PeopleCounter:
@@ -161,25 +310,34 @@ class PeopleCounter:
         with self.lock:
             self.trackable_objects.clear()
 
-    def reset_counts(self):
+    def reset_counts(self, actor: str = "SYSTEM", reason: str = "Reset bộ đếm về 0"):
         with self.lock:
             self.total_in = 0
             self.total_out = 0
             self.in_room = 0
             self.trackable_objects.clear()
         persist_state()
+        record_audit_event(actor, reason)
 
     def adjust_manual(self, target: str, delta: int):
+        changed = False
         with self.lock:
+            old_in, old_out = self.total_in, self.total_out
             if target == "in":
                 self.total_in = max(self.total_out, self.total_in + delta)
                 self.in_room = max(0, self.total_in - self.total_out)
             elif target == "out":
                 self.total_out = min(max(0, self.total_out + delta), self.total_in)
                 self.in_room = max(0, self.total_in - self.total_out)
-            # elif target == "room":
-            #     self.in_room = max(0, self.in_room + delta)
-        persist_state()
+            c_in, c_out, c_room = self.total_in, self.total_out, self.in_room
+            changed = (c_in != old_in or c_out != old_out)
+
+        if changed:
+            persist_state()
+            sign = "+" if delta > 0 else ""
+            label = "VÀO (IN)" if target == "in" else "RA (OUT)"
+            record_traffic_event("MANUAL_ADJUST", f"Admin chỉnh tay {label}: {sign}{delta}", c_in, c_out, c_room)
+            record_audit_event("ADMIN", f"Chỉnh tay số người {label}: {sign}{delta} (Hiện tại: {c_in}/{c_out}/{c_room})")
 
     def update(self, objects, line_x, swap_direction):
         current_centroids = []
@@ -189,7 +347,7 @@ class PeopleCounter:
             cy = int(y + h / 2.0)
             current_centroids.append((cx, cy, x, y, w, h))
 
-        count_changed = False
+        traffic_events = []
         with self.lock:
             matches = []
             for i, (cx, cy, *_) in enumerate(current_centroids):
@@ -246,12 +404,12 @@ class PeopleCounter:
                             self.total_in += 1
                             self.in_room = max(0, self.in_room + 1)
                             updated[obj_id] = (cx, cy, dx, dy, deque(["INSIDE"], maxlen=10), 0)
-                            count_changed = True
+                            traffic_events.append(("PERSON_IN", f"Người vào phòng (Track #{obj_id})", self.total_in, self.total_out, self.in_room))
                         elif idx_in < idx_out and self.in_room > 0:
                             self.total_out += 1
                             self.in_room = max(0, self.in_room - 1)
                             updated[obj_id] = (cx, cy, dx, dy, deque(["OUTSIDE"], maxlen=10), 0)
-                            count_changed = True
+                            traffic_events.append(("PERSON_OUT", f"Người rời phòng (Track #{obj_id})", self.total_in, self.total_out, self.in_room))
 
             for obj_id, (old_cx, old_cy, dx, dy, zone_hist, disappeared) in self.trackable_objects.items():
                 if obj_id not in used_ids:
@@ -262,8 +420,10 @@ class PeopleCounter:
             self.trackable_objects = updated
             res = (active_boxes, self.total_in, self.total_out, self.in_room)
 
-        if count_changed:
+        if traffic_events:
             persist_state()
+            for ev_type, detail, ci, co, cr in traffic_events:
+                record_traffic_event(ev_type, detail, ci, co, cr)
         return res
 
 counter = PeopleCounter(
@@ -307,7 +467,7 @@ new_frame_event = threading.Event()
 latest_boxes = []
 boxes_lock = threading.Lock()
 
-def set_camera_power(turn_on: bool, reset_on_off: bool = False):
+def set_camera_power(turn_on: bool, reset_on_off: bool = False, actor: str = "SYSTEM", reason: str = ""):
     global camera_active, latest_drawn_frame
     with camera_lock:
         if turn_on and not camera_active:
@@ -315,38 +475,50 @@ def set_camera_power(turn_on: bool, reset_on_off: bool = False):
                 picam2.start()
                 time.sleep(1.0)
                 camera_active = True
-                print(f"[{time.strftime('%H:%M:%S')}] Đã BẬT camera.")
+                msg = reason or "Bật camera hoạt động"
+                sys_logger.info(msg)
+                record_audit_event(actor, msg)
             except Exception as e:
-                print(f"[Camera] Lỗi khi bật: {e}")
+                sys_logger.error(f"Lỗi phần cứng khi bật camera: {e}")
         elif not turn_on and camera_active:
             try:
                 picam2.stop()
             except Exception as e:
-                print(f"[Camera] Lỗi khi tắt: {e}")
+                sys_logger.error(f"Lỗi khi dừng camera: {e}")
             camera_active = False
             with boxes_lock:
                 latest_boxes.clear()
             with frame_lock:
                 latest_drawn_frame = STANDBY_FRAME_BYTES
             new_frame_event.set()
-            print(f"[{time.strftime('%H:%M:%S')}] Đã TẮT camera.")
+            msg = reason or "Tắt camera"
+            sys_logger.info(msg)
+            record_audit_event(actor, msg)
+
             if reset_on_off:
-                counter.reset_counts()
-                print("[Counter] Đã tự động reset số đếm về 0.")
+                with counter.lock:
+                    c_in, c_out, c_room = counter.total_in, counter.total_out, counter.in_room
+                archive_daily_summary(c_in, c_out, c_room)
+                counter.reset_counts(actor=actor, reason="Chốt sổ & reset bộ đếm về 0 khi tắt camera")
         elif not turn_on and not camera_active:
             with frame_lock:
                 latest_drawn_frame = STANDBY_FRAME_BYTES
             new_frame_event.set()
             if reset_on_off:
-                counter.reset_counts()
+                with counter.lock:
+                    c_in, c_out, c_room = counter.total_in, counter.total_out, counter.in_room
+                if c_in > 0 or c_out > 0 or c_room > 0:
+                    archive_daily_summary(c_in, c_out, c_room)
+                    counter.reset_counts(actor=actor, reason="Chốt sổ & reset dữ liệu tồn khi khởi động trong giờ nghỉ")
 
 with settings_lock:
     init_sched = config_state["auto_schedule"]
 
 if init_sched and is_sleep_hours():
-    set_camera_power(False, reset_on_off=True)
+    sys_logger.info("Dịch vụ khởi động trong khung giờ nghỉ (18:00–06:00).")
+    set_camera_power(False, reset_on_off=True, actor="SYSTEM", reason="Khởi động trong giờ nghỉ -> Giữ camera tắt")
 else:
-    set_camera_power(True)
+    set_camera_power(True, actor="SYSTEM", reason="Dịch vụ khởi động & bật camera")
 
 # --- QUẢN LÝ THỐNG KÊ & LỊCH TỰ ĐỘNG ---
 lost_frames_in_sec = 0
@@ -354,6 +526,7 @@ processed_fps = 0
 latest_e2e_ms = 0.0
 stats_history = deque(maxlen=60)
 stats_lock = threading.Lock()
+last_drop_log_ts = 0.0
 
 def record_loss(count=1):
     global lost_frames_in_sec
@@ -361,17 +534,26 @@ def record_loss(count=1):
         lost_frames_in_sec += count
 
 def stats_and_schedule_worker():
-    global lost_frames_in_sec, processed_fps, manual_override_period
+    global lost_frames_in_sec, processed_fps, manual_override_period, last_drop_log_ts
     while not stop_event.is_set():
-        now = time.strftime("%H:%M:%S", time.localtime())
+        now_str = time.strftime("%H:%M:%S", time.localtime())
         with stats_lock:
+            cur_lost = lost_frames_in_sec
+            cur_fps = processed_fps
             stats_history.append({
-                "time": now,
-                "lost": lost_frames_in_sec,
-                "fps": processed_fps
+                "time": now_str,
+                "lost": cur_lost,
+                "fps": cur_fps
             })
             lost_frames_in_sec = 0
             processed_fps = 0
+
+        # Ghi vào system.log nếu nghẽn mạng làm rớt nhiều frame (giới hạn 1 lần / 30 giây)
+        if camera_active and ws_connected and cur_lost >= 8:
+            now_ts = time.time()
+            if now_ts - last_drop_log_ts >= 30:
+                last_drop_log_ts = now_ts
+                sys_logger.warning(f"Nghẽn băng thông Tailscale: bỏ qua {cur_lost} frame/s (FPS AI={cur_fps})")
 
         with settings_lock:
             auto_sched = config_state["auto_schedule"]
@@ -382,9 +564,9 @@ def stats_and_schedule_worker():
 
         if auto_sched and manual_override_period is None:
             if current_sleep and camera_active:
-                set_camera_power(False, reset_on_off=True)
+                set_camera_power(False, reset_on_off=True, actor="SCHEDULE", reason="Tự động tắt camera theo lịch 18:00")
             elif not current_sleep and not camera_active:
-                set_camera_power(True)
+                set_camera_power(True, actor="SCHEDULE", reason="Tự động bật camera theo lịch 06:00")
 
         stop_event.wait(1.0)
 
@@ -398,6 +580,7 @@ async def ws_client_loop():
     global processed_fps, latest_e2e_ms, ws_connected
     scale_x = DISPLAY_W / SEND_W
     scale_y = DISPLAY_H / SEND_H
+    disconnect_logged = False
 
     while not stop_event.is_set():
         try:
@@ -410,6 +593,12 @@ async def ws_client_loop():
                 compression=None
             ) as ws:
                 ws_connected = True
+                if disconnect_logged:
+                    sys_logger.info("Đã khôi phục kết nối WebSocket tới Cloud AI.")
+                    disconnect_logged = False
+                else:
+                    sys_logger.info("Kết nối WebSocket tới Cloud AI thành công.")
+
                 in_flight = asyncio.Semaphore(MAX_IN_FLIGHT)
 
                 async def send_loop():
@@ -460,8 +649,11 @@ async def ws_client_loop():
         except Exception as e:
             ws_connected = False
             if not stop_event.is_set():
+                if not disconnect_logged:
+                    sys_logger.error(f"Mất kết nối Cloud AI — không gửi được ảnh ({type(e).__name__}: {e})")
+                    disconnect_logged = True
                 record_loss(1)
-                await asyncio.sleep(1.0)
+                await asyncio.sleep(1.5)
         finally:
             ws_connected = False
 
@@ -525,7 +717,6 @@ def camera_capture_worker():
             with counter.lock:
                 c_in, c_out, c_room = counter.total_in, counter.total_out, counter.in_room
 
-            # Chỉ hiển thị số đếm cơ bản lên góc ảnh (không lộ thông số kỹ thuật)
             info_text = f"IN: {c_in}   |   OUT: {c_out}   |   IN ROOM: {c_room}"
             cv2.rectangle(frame, (0, DISPLAY_H - 34), (DISPLAY_W, DISPLAY_H), (15, 23, 42), -1)
             cv2.putText(frame, info_text, (16, DISPLAY_H - 11),
@@ -539,7 +730,7 @@ def camera_capture_worker():
             time.sleep(0.025)
         except Exception as e:
             if not stop_event.is_set() and camera_active:
-                print(f"Lỗi camera: {e}")
+                sys_logger.error(f"Lỗi luồng chụp camera: {e}")
             time.sleep(0.1)
 
 threading.Thread(target=camera_capture_worker, daemon=True).start()
@@ -548,6 +739,7 @@ threading.Thread(target=camera_capture_worker, daemon=True).start()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     yield
+    sys_logger.info("Nhận tín hiệu dừng dịch vụ (Shutdown)...")
     stop_event.set()
     new_frame_event.set()
     try:
@@ -590,13 +782,16 @@ async def login(data: LoginRequest, request: Request, response: Response):
             key=COOKIE_NAME,
             value=create_session_token(),
             httponly=True,
-            samesite="strict",
+            samesite="lax",
             max_age=SESSION_TTL
         )
+        sys_logger.info(f"Admin đăng nhập thành công từ IP {client_ip}")
+        record_audit_event("ADMIN", f"Đăng nhập quản trị thành công (IP: {client_ip})")
         return {"status": "ok"}
 
     record_login_failure(client_ip)
-    await asyncio.sleep(1.0)  # Làm chậm phản hồi khi nhập sai
+    sys_logger.warning(f"Đăng nhập quản trị thất bại từ IP {client_ip}")
+    await asyncio.sleep(1.0)
     raise HTTPException(status_code=401, detail="Sai mật khẩu quản trị!")
 
 @app.post("/api/logout")
@@ -609,41 +804,155 @@ async def logout(response: Response):
 async def toggle_camera_power(data: CameraPowerUpdate):
     global manual_override_period
     manual_override_period = is_sleep_hours()
-    set_camera_power(data.turn_on, reset_on_off=(not data.turn_on))
+    action_text = "BẬT camera thủ công" if data.turn_on else "TẮT camera thủ công"
+    set_camera_power(data.turn_on, reset_on_off=(not data.turn_on), actor="ADMIN", reason=action_text)
     return {"camera_active": camera_active}
 
 @app.post("/api/settings", dependencies=[Depends(require_admin)])
 async def update_settings(data: SettingsUpdate):
     global manual_override_period
+    changes = []
     with settings_lock:
-        if data.flip_camera is not None:
+        if data.flip_camera is not None and data.flip_camera != config_state["flip_camera"]:
             config_state["flip_camera"] = data.flip_camera
             counter.clear_tracks()
-        if data.swap_direction is not None:
+            changes.append(f"Xoay 180° -> {'BẬT' if data.flip_camera else 'TẮT'}")
+        if data.swap_direction is not None and data.swap_direction != config_state["swap_direction"]:
             config_state["swap_direction"] = data.swap_direction
             counter.clear_tracks()
+            changes.append("Đảo hướng Trong/Ngoài")
         if data.line_x is not None:
-            config_state["line_x"] = max(40, min(DISPLAY_W - 40, data.line_x))
-        if data.auto_schedule is not None:
+            new_x = max(40, min(DISPLAY_W - 40, data.line_x))
+            if new_x != config_state["line_x"]:
+                config_state["line_x"] = new_x
+                changes.append(f"Vạch X -> {new_x}px")
+        if data.auto_schedule is not None and data.auto_schedule != config_state["auto_schedule"]:
             config_state["auto_schedule"] = data.auto_schedule
             manual_override_period = None
+            changes.append(f"Lịch nghỉ 18h-6h -> {'BẬT' if data.auto_schedule else 'TẮT'}")
         cfg = dict(config_state)
-    persist_state()
+
+    if changes:
+        persist_state()
+        record_audit_event("ADMIN", "Chỉnh cấu hình: " + ", ".join(changes))
     return cfg
 
 @app.post("/api/manual_count", dependencies=[Depends(require_admin)])
 async def manual_count(data: ManualCountUpdate):
-    if data.target in ("in", "out", "room"):
+    if data.target in ("in", "out"):
         counter.adjust_manual(data.target, data.delta)
     with counter.lock:
         return {"in": counter.total_in, "out": counter.total_out, "room": counter.in_room}
 
 @app.post("/api/reset_counts", dependencies=[Depends(require_admin)])
 async def reset_counts():
-    counter.reset_counts()  
+    counter.reset_counts(actor="ADMIN", reason="Nhấn Reset thủ công toàn bộ số đếm về 0")
     with boxes_lock:
         latest_boxes.clear()
     return {"status": "ok"}
+
+# --- API TRA CỨU DỮ LIỆU SQLITE & SYSTEM LOG (CHỈ ADMIN) ---
+@app.get("/api/history")
+async def get_history(request: Request, date: str = Query(default="")):
+    if not is_admin_request(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    today_str = datetime.datetime.now().strftime("%Y-%m-%d")
+    target_date = date.strip() or today_str
+
+    with db_lock:
+        conn = sqlite3.connect(DB_FILE)
+        conn.row_factory = sqlite3.Row
+
+        sum_row = conn.execute(
+            "SELECT * FROM daily_summaries WHERE log_date = ?", (target_date,)
+        ).fetchone()
+
+        traffic_rows = conn.execute(
+            "SELECT id, log_time, event_type, detail, in_count, out_count, room_count FROM traffic_logs WHERE log_date = ? ORDER BY id DESC LIMIT 500",
+            (target_date,)
+        ).fetchall()
+
+        audit_rows = conn.execute(
+            "SELECT id, log_time, actor, action FROM audit_logs WHERE log_date = ? ORDER BY id DESC LIMIT 300",
+            (target_date,)
+        ).fetchall()
+        conn.close()
+
+    summary = dict(sum_row) if sum_row else None
+    if summary is None and target_date == today_str:
+        with counter.lock:
+            c_in, c_out, c_room = counter.total_in, counter.total_out, counter.in_room
+        summary = {
+            "log_date": today_str,
+            "total_in": c_in,
+            "total_out": c_out,
+            "remaining_room": c_room,
+            "disconnect_count": count_today_disconnects(today_str),
+            "archived_at": "Đang theo dõi (Chốt sổ lúc 18:00)"
+        }
+
+    return {
+        "date": target_date,
+        "summary": summary,
+        "traffic": [dict(r) for r in traffic_rows],
+        "audit": [dict(r) for r in audit_rows]
+    }
+
+@app.get("/api/system_log")
+async def get_system_log(request: Request, lines: int = Query(default=80, le=300)):
+    if not is_admin_request(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    tail_lines = []
+    try:
+        if os.path.exists(SYSTEM_LOG_FILE):
+            with open(SYSTEM_LOG_FILE, "r", encoding="utf-8", errors="ignore") as f:
+                tail_lines = list(deque(f, maxlen=lines))
+    except Exception as e:
+        tail_lines = [f"Không đọc được file log: {e}"]
+
+    return {"lines": [line.rstrip("\r\n") for line in tail_lines]}
+
+@app.get("/api/history/export")
+async def export_traffic_csv(request: Request, date: str = Query(default="")):
+    if not is_admin_request(request):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    target_date = date.strip() or datetime.datetime.now().strftime("%Y-%m-%d")
+
+    with db_lock:
+        conn = sqlite3.connect(DB_FILE)
+        rows = conn.execute(
+            "SELECT log_date, log_time, event_type, detail, in_count, out_count, room_count FROM traffic_logs WHERE log_date = ? ORDER BY id ASC",
+            (target_date,)
+        ).fetchall()
+        sum_row = conn.execute(
+            "SELECT total_in, total_out, remaining_room, disconnect_count, archived_at FROM daily_summaries WHERE log_date = ?",
+            (target_date,)
+        ).fetchone()
+        conn.close()
+
+    output = io.StringIO()
+    output.write("\ufeff")
+    writer = csv.writer(output)
+
+    if sum_row:
+        writer.writerow(["BAO CAO TONG KET NGAY", target_date])
+        writer.writerow(["Tong Vao (IN)", "Tong Ra (OUT)", "Con Trong Phong", "So Lan Mat Ket Noi", "Thoi Diem Chot So"])
+        writer.writerow(list(sum_row))
+        writer.writerow([])
+
+    writer.writerow(["Ngay", "Gio", "Loai Su Kien", "Mo Ta", "Tong Vao", "Tong Ra", "Trong Phong"])
+    for r in rows:
+        writer.writerow(list(r))
+
+    filename = f"lab_traffic_{target_date}.csv"
+    return PlainTextResponse(
+        content=output.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
 
 # --- API DỮ LIỆU CHUNG (PHÂN QUYỀN DỮ LIỆU TRẢ VỀ) ---
 @app.get("/api/dashboard_data")
@@ -654,7 +963,6 @@ async def get_dashboard_data(request: Request):
     with settings_lock:
         cfg = dict(config_state)
 
-    # Dữ liệu công khai cho mọi người trong phòng lab
     payload = {
         "is_admin": admin,
         "in": c_in,
@@ -664,9 +972,7 @@ async def get_dashboard_data(request: Request):
         "server_time": time.strftime("%H:%M:%S"),
         "swap_direction": cfg["swap_direction"]
     }
-    # print(payload["camera_active"])
 
-    # Chỉ gửi thông số FPS, độ trễ, biểu đồ và cấu hình chi tiết khi đã đăng nhập
     if admin:
         with stats_lock:
             hist = list(stats_history)
@@ -753,7 +1059,6 @@ async def index():
                 background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5;
             }
 
-            /* Bố cục cho khách (gọn gàng) và Admin (2 cột đầy đủ) */
             .grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 20px; }
             @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
 
@@ -762,7 +1067,7 @@ async def index():
                 border-radius: 14px; padding: 16px;
             }
             .card-header {
-                display: flex; justify-content: space-between; align-items: center;
+                display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
                 margin-bottom: 12px; font-size: 13px; font-weight: 600; color: var(--text-muted);
                 text-transform: uppercase; letter-spacing: 0.5px;
             }
@@ -806,7 +1111,7 @@ async def index():
 
             .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
             .btn {
-                padding: 11px 12px; border-radius: 8px; border: 1px solid var(--border);
+                padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
                 background: var(--bg-elevated); color: var(--text-main); font-size: 13px; font-weight: 600;
                 cursor: pointer; transition: 0.15s; text-align: center;
             }
@@ -820,13 +1125,64 @@ async def index():
             .btn.danger:hover { background: rgba(239, 68, 68, 0.22); }
             .note { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
 
-            /* Ẩn mặc định các thành phần chỉ dành cho Admin */
+            /* Khu vực Tabs Nhật ký (SQLite + System Log) */
+            .logs-section { margin-top: 20px; }
+            .tabs { display: flex; gap: 8px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+            .tab-btn {
+                padding: 7px 14px; border-radius: 8px; border: 1px solid transparent;
+                background: transparent; color: var(--text-muted); font-size: 13px; font-weight: 600; cursor: pointer;
+            }
+            .tab-btn.active {
+                background: var(--bg-elevated); border-color: var(--border); color: var(--accent-blue);
+            }
+            .log-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+            .log-toolbar input[type=date] {
+                background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-main);
+                padding: 7px 10px; border-radius: 8px; font-size: 13px;
+            }
+            .summary-strip {
+                display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+                gap: 10px; margin-bottom: 14px;
+            }
+            .sum-pill {
+                background: var(--bg-elevated); border: 1px solid var(--border);
+                border-radius: 10px; padding: 10px 12px;
+            }
+            .sum-pill .lbl { font-size: 11px; color: var(--text-muted); text-transform: uppercase; }
+            .sum-pill .val { font-size: 17px; font-weight: 700; margin-top: 3px; }
+
+            .table-wrap {
+                max-height: 340px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px;
+            }
+            table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+            thead { position: sticky; top: 0; background: var(--bg-elevated); z-index: 2; }
+            th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+            th { color: var(--text-muted); font-size: 11px; text-transform: uppercase; font-weight: 600; }
+            tr:hover td { background: rgba(255, 255, 255, 0.02); }
+
+            .tag {
+                display: inline-block; padding: 3px 8px; border-radius: 6px;
+                font-size: 11px; font-weight: 700;
+            }
+            .tag-in { background: rgba(16, 185, 129, 0.15); color: #34d399; }
+            .tag-out { background: rgba(245, 158, 11, 0.15); color: #fbbf24; }
+            .tag-adj { background: rgba(168, 85, 247, 0.15); color: #d8b4fe; }
+            .tag-actor { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; }
+
+            .sys-console {
+                background: #070a11; border: 1px solid var(--border); border-radius: 10px;
+                padding: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+                font-size: 12px; line-height: 1.6; color: #cbd5e1; max-height: 340px; overflow-y: auto;
+                white-space: pre-wrap; word-break: break-word;
+            }
+            .log-err { color: #fca5a5; }
+            .log-warn { color: #fcd34d; }
+
             .admin-only { display: none !important; }
             body.is-admin .admin-only { display: flex !important; }
             body.is-admin .admin-only.block { display: block !important; }
             body.is-admin .admin-only.grid-box { display: grid !important; }
 
-            /* Modal Đăng nhập */
             .modal-backdrop {
                 display: none; position: fixed; inset: 0; background: rgba(5, 8, 15, 0.75);
                 backdrop-filter: blur(4px); z-index: 50; justify-content: center; align-items: center;
@@ -942,11 +1298,69 @@ async def index():
                                 <button class="btn danger" onclick="resetCounts()">Reset Toàn Bộ Số Đếm Về 0</button>
                             </div>
                             <p class="note">
-                                • Khung <b>18:00–06:00</b>: Tự tắt camera & reset số đếm. Bạn có thể bấm nút <b>Bật Camera</b> ở trên để dùng thủ công.
+                                • Khung <b>18:00–06:00</b>: Tự tắt camera, lưu chốt sổ vào SQLite & reset số đếm.
                             </p>
                         </div>
                     </div>
                 </div>
+            </div>
+
+            <!-- KHU VỰC DỮ LIỆU & NHẬT KÝ PHÂN TÁCH (CHỈ ADMIN) -->
+            <div class="card admin-only block logs-section">
+                <div class="card-header">
+                    <span>Dữ Liệu Lịch Sử & Nhật Ký Vận Hành</span>
+                    <div class="log-toolbar">
+                        <input type="date" id="log_date" onchange="loadHistory()" />
+                        <button class="btn" onclick="refreshAllLogs()">🔄 Làm mới</button>
+                        <button class="btn active" onclick="exportTrafficCSV()">📥 Xuất Báo Cáo CSV</button>
+                    </div>
+                </div>
+
+                <div class="summary-strip">
+                    <div class="sum-pill"><div class="lbl">Tổng Vào Ngày</div><div class="val c-green" id="sum_in">--</div></div>
+                    <div class="sum-pill"><div class="lbl">Tổng Ra Ngày</div><div class="val c-amber" id="sum_out">--</div></div>
+                    <div class="sum-pill"><div class="lbl">Còn Trong Phòng</div><div class="val c-blue" id="sum_room">--</div></div>
+                    <div class="sum-pill"><div class="lbl">Sự Cố Mất Mạng</div><div class="val" id="sum_disc">--</div></div>
+                    <div class="sum-pill"><div class="lbl">Trạng Thái Chốt Sổ</div><div class="val" style="font-size:13px;" id="sum_arch">--</div></div>
+                </div>
+
+                <div class="tabs">
+                    <button class="tab-btn active" id="tab_traffic" onclick="switchTab('traffic')">👥 Lịch sử Ra / Vào (SQLite)</button>
+                    <button class="tab-btn" id="tab_audit" onclick="switchTab('audit')">🛠️ Nhật ký Thao tác Admin (SQLite)</button>
+                    <button class="tab-btn" id="tab_sys" onclick="switchTab('sys')">🖥️ System & Network Log (system.log)</button>
+                </div>
+
+                <!-- Tab 1: Traffic Logs -->
+                <div id="pane_traffic" class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width:100px;">Thời gian</th>
+                                <th style="width:135px;">Sự kiện</th>
+                                <th>Mô tả</th>
+                                <th style="width:160px;">Bộ đếm (Vào/Ra/Phòng)</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tbody_traffic"></tbody>
+                    </table>
+                </div>
+
+                <!-- Tab 2: Audit Logs -->
+                <div id="pane_audit" class="table-wrap" style="display:none;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width:100px;">Thời gian</th>
+                                <th style="width:120px;">Nguồn</th>
+                                <th>Hành động thực hiện</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tbody_audit"></tbody>
+                    </table>
+                </div>
+
+                <!-- Tab 3: System Log -->
+                <div id="pane_sys" class="sys-console" style="display:none;">Đang tải system.log...</div>
             </div>
         </div>
 
@@ -954,7 +1368,7 @@ async def index():
         <div class="modal-backdrop" id="login_modal">
             <div class="modal">
                 <h3>Đăng Nhập Quản Trị</h3>
-                <p>Nhập mật khẩu quản trị viên để mở khóa điều khiển và thông số hệ thống.</p>
+                <p>Nhập mật khẩu quản trị viên để mở khóa điều khiển, báo cáo SQLite và log hệ thống.</p>
                 <form onsubmit="submitLogin(event)">
                     <input type="password" id="admin_pwd" placeholder="Mật khẩu quản trị..." required />
                     <div class="err-msg" id="login_err">Mật khẩu không chính xác!</div>
@@ -971,6 +1385,10 @@ async def index():
             let currentCfg = { flip_camera: true, swap_direction: false, line_x: 320, auto_schedule: true };
             let isCamActive = true;
             let sliderDragging = false;
+            let currentTab = 'traffic';
+
+            const todayLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0];
+            document.getElementById('log_date').value = todayLocal;
 
             const ctx = document.getElementById('lossChart').getContext('2d');
             const chart = new Chart(ctx, {
@@ -992,7 +1410,18 @@ async def index():
                 }
             });
 
+            function switchTab(tabName) {
+                currentTab = tabName;
+                ['traffic', 'audit', 'sys'].forEach(t => {
+                    document.getElementById('tab_' + t).classList.toggle('active', t === tabName);
+                    document.getElementById('pane_' + t).style.display = (t === tabName) ? 'block' : 'none';
+                });
+                if (tabName === 'sys') loadSystemLog();
+                else loadHistory();
+            }
+
             function setAdminRole(adminState) {
+                const changed = (isAdmin !== adminState);
                 isAdmin = adminState;
                 document.body.classList.toggle('is-admin', isAdmin);
                 const btnAuth = document.getElementById('btn_auth');
@@ -1000,7 +1429,8 @@ async def index():
                 if (isAdmin) {
                     btnAuth.innerText = '🔓 Đăng xuất Admin';
                     btnAuth.classList.add('logged');
-                    sub.innerText = 'Chế độ Quản trị viên • Toàn quyền điều khiển';
+                    sub.innerText = 'Chế độ Quản trị viên • Toàn quyền điều khiển & tra cứu dữ liệu';
+                    if (changed) refreshAllLogs();
                 } else {
                     btnAuth.innerText = '🔒 Quản trị viên';
                     btnAuth.classList.remove('logged');
@@ -1043,9 +1473,7 @@ async def index():
             async function adminPost(url, payload = null) {
                 const options = {
                     method: 'POST',
-                    headers: {
-                        'X-Requested-With': 'XMLHttpRequest'
-                    }
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
                 };
                 if (payload !== null) {
                     options.headers['Content-Type'] = 'application/json';
@@ -1072,6 +1500,7 @@ async def index():
                 if (!res) return;
                 currentCfg = await res.json();
                 syncUI();
+                refreshAllLogs();
             }
 
             async function toggleCamera() {
@@ -1080,6 +1509,7 @@ async def index():
                 const d = await res.json();
                 isCamActive = d.camera_active;
                 syncUI();
+                refreshAllLogs();
             }
 
             async function manualAdjust(target, delta) {
@@ -1089,6 +1519,113 @@ async def index():
                 document.getElementById('c_in').innerText = d.in;
                 document.getElementById('c_out').innerText = d.out;
                 document.getElementById('c_room').innerText = d.room;
+                refreshAllLogs();
+            }
+
+            async function resetCounts() {
+                if (confirm('Bạn có chắc muốn đưa toàn bộ số đếm Vào/Ra/Trong phòng về 0?')) {
+                    const res = await adminPost('/api/reset_counts');
+                    if (res) refreshAllLogs();
+                }
+            }
+
+            function escapeHtml(str) {
+                return String(str).replace(/[&<>"']/g, m => ({
+                    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+                }[m]));
+            }
+
+            async function loadHistory() {
+                if (!isAdmin) return;
+                const selectedDate = document.getElementById('log_date').value;
+                try {
+                    const res = await fetch(`/api/history?date=${encodeURIComponent(selectedDate)}`);
+                    if (res.status === 401) { setAdminRole(false); return; }
+                    const data = await res.json();
+
+                    if (data.summary) {
+                        document.getElementById('sum_in').innerText = data.summary.total_in;
+                        document.getElementById('sum_out').innerText = data.summary.total_out;
+                        document.getElementById('sum_room').innerText = data.summary.remaining_room;
+                        document.getElementById('sum_disc').innerText = data.summary.disconnect_count + ' lần';
+                        document.getElementById('sum_arch').innerText = data.summary.archived_at;
+                    } else {
+                        document.getElementById('sum_in').innerText = '0';
+                        document.getElementById('sum_out').innerText = '0';
+                        document.getElementById('sum_room').innerText = '0';
+                        document.getElementById('sum_disc').innerText = '0 lần';
+                        document.getElementById('sum_arch').innerText = 'Không có dữ liệu';
+                    }
+
+                    // Render Traffic Logs
+                    const tbodyTraffic = document.getElementById('tbody_traffic');
+                    const badgeMap = {
+                        'PERSON_IN': '<span class="tag tag-in">NGƯỜI VÀO</span>',
+                        'PERSON_OUT': '<span class="tag tag-out">NGƯỜI RA</span>',
+                        'MANUAL_ADJUST': '<span class="tag tag-adj">CHỈNH TAY</span>'
+                    };
+                    if (!data.traffic || data.traffic.length === 0) {
+                        tbodyTraffic.innerHTML = '<tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:20px;">Chưa có dữ liệu ra/vào trong ngày này.</td></tr>';
+                    } else {
+                        tbodyTraffic.innerHTML = data.traffic.map(r => `
+                            <tr>
+                                <td style="font-variant-numeric:tabular-nums; color:var(--text-muted);">${r.log_time}</td>
+                                <td>${badgeMap[r.event_type] || r.event_type}</td>
+                                <td>${escapeHtml(r.detail)}</td>
+                                <td style="font-variant-numeric:tabular-nums;">
+                                    <span class="c-green">${r.in_count}</span> /
+                                    <span class="c-amber">${r.out_count}</span> /
+                                    <span class="c-blue">${r.room_count}</span>
+                                </td>
+                            </tr>
+                        `).join('');
+                    }
+
+                    // Render Audit Logs
+                    const tbodyAudit = document.getElementById('tbody_audit');
+                    if (!data.audit || data.audit.length === 0) {
+                        tbodyAudit.innerHTML = '<tr><td colspan="3" style="text-align:center; color:var(--text-muted); padding:20px;">Chưa có nhật ký thao tác trong ngày này.</td></tr>';
+                    } else {
+                        tbodyAudit.innerHTML = data.audit.map(r => `
+                            <tr>
+                                <td style="font-variant-numeric:tabular-nums; color:var(--text-muted);">${r.log_time}</td>
+                                <td><span class="tag tag-actor">${escapeHtml(r.actor)}</span></td>
+                                <td>${escapeHtml(r.action)}</td>
+                            </tr>
+                        `).join('');
+                    }
+                } catch (e) {}
+            }
+
+            async function loadSystemLog() {
+                if (!isAdmin) return;
+                try {
+                    const res = await fetch('/api/system_log?lines=100');
+                    if (res.status === 401) { setAdminRole(false); return; }
+                    const data = await res.json();
+                    const box = document.getElementById('pane_sys');
+                    if (!data.lines || data.lines.length === 0) {
+                        box.innerText = 'File system.log hiện đang trống.';
+                        return;
+                    }
+                    box.innerHTML = data.lines.map(line => {
+                        const safe = escapeHtml(line);
+                        if (line.includes('[ERROR]')) return `<div class="log-err">${safe}</div>`;
+                        if (line.includes('[WARNING]')) return `<div class="log-warn">${safe}</div>`;
+                        return `<div>${safe}</div>`;
+                    }).join('');
+                    box.scrollTop = box.scrollHeight;
+                } catch (e) {}
+            }
+
+            function refreshAllLogs() {
+                loadHistory();
+                loadSystemLog();
+            }
+
+            function exportTrafficCSV() {
+                const selectedDate = document.getElementById('log_date').value;
+                window.location.href = `/api/history/export?date=${encodeURIComponent(selectedDate)}`;
             }
 
             function syncUI() {
@@ -1131,12 +1668,7 @@ async def index():
                 postSettings({ line_x: parseInt(val) });
             }
 
-            async function resetCounts() {
-                if (confirm('Bạn có chắc muốn đưa toàn bộ số đếm Vào/Ra/Trong phòng về 0?')) {
-                    await adminPost('/api/reset_counts');
-                }
-            }
-
+            let lastLogPoll = 0;
             async function refreshData() {
                 try {
                     const res = await fetch('/api/dashboard_data');
@@ -1168,6 +1700,12 @@ async def index():
                         chart.data.datasets[0].data = d.history.map(h => h.fps);
                         chart.data.datasets[1].data = d.history.map(h => h.lost);
                         chart.update();
+
+                        if (Date.now() - lastLogPoll > 5000) {
+                            lastLogPoll = Date.now();
+                            if (currentTab === 'sys') loadSystemLog();
+                            else if (document.getElementById('log_date').value === todayLocal) loadHistory();
+                        }
                     }
 
                     syncUI();
