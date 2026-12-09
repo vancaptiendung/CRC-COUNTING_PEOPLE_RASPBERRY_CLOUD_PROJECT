@@ -23,9 +23,11 @@ class VideoRecorderManager:
         self._current_date = ""
         self._last_write_ts = 0.0
         self.target_fps = 10.0
+        self.segment_max_time = 60
 
     def should_capture(self) -> bool:
-        """Kiểm tra nhanh xem đã đến nhịp ghi frame tiếp theo chưa (tránh copy ảnh thừa)."""
+        if state.stop_event.is_set():
+            return False
         cfg = state.get_config()
         if not cfg.get("record_enabled", True):
             self.stop_recording()
@@ -38,7 +40,6 @@ class VideoRecorderManager:
 
     @staticmethod
     def _stamp_security_osd(frame) -> None:
-        """Vẽ thanh watermark ngày giờ & chỉ số AI trực tiếp lên khung hình lưu trữ."""
         now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         left_text = f"{now_str} | LAB-CAM-01"
 
@@ -49,12 +50,11 @@ class VideoRecorderManager:
 
         if ws_ok:
             right_text = f"AI: OK ({fps}fps | {e2e}ms)"
-            right_color = (52, 211, 153)  # Xanh lá
+            right_color = (52, 211, 153)
         else:
             right_text = "AI: OFFLINE"
-            right_color = (96, 165, 250)  # Đỏ cam (BGR)
+            right_color = (96, 165, 250)
 
-        # Thanh nền tối trên cùng
         cv2.rectangle(frame, (0, 0), (DISPLAY_W, 24), (10, 14, 23), -1)
         cv2.putText(frame, left_text, (8, 16),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.46, (241, 245, 249), 1, cv2.LINE_AA)
@@ -82,7 +82,14 @@ class VideoRecorderManager:
                 "-pix_fmt", "yuv420p", "-movflags", "+frag_keyframe+empty_moov",
                 filepath
             ]
-            self._process = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+            # start_new_session=True ngăn systemd giết ngang ffmpeg trước khi Python kịp đóng file
+            self._process = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True
+            )
         else:
             fourcc = cv2.VideoWriter_fourcc(*"mp4v")
             self._cv_writer = cv2.VideoWriter(filepath, fourcc, self.target_fps, (DISPLAY_W, DISPLAY_H))
@@ -94,11 +101,12 @@ class VideoRecorderManager:
     def _close_current_segment(self) -> None:
         if self._process is not None:
             try:
-                if self._process.stdin:
+                if self._process.stdin and not self._process.stdin.closed:
                     self._process.stdin.close()
                 self._process.wait(timeout=5)
             except Exception as e:
-                sys_logger.error(f"[REC] Lỗi đóng ffmpeg: {e}")
+                if not state.stop_event.is_set():
+                    sys_logger.error(f"[REC] Lỗi đóng ffmpeg: {e}")
                 self._process.kill()
             finally:
                 self._process = None
@@ -112,6 +120,9 @@ class VideoRecorderManager:
                 self._cv_writer = None
 
     def write_frame(self, frame) -> None:
+        if state.stop_event.is_set():
+            return
+
         cfg = state.get_config()
         if not cfg.get("record_enabled", True):
             self.stop_recording()
@@ -121,10 +132,13 @@ class VideoRecorderManager:
         self._stamp_security_osd(rec_frame)
 
         now = time.time()
-        segment_seconds = max(1, int(cfg.get("record_segment_mins", 15))) * 60
+        segment_seconds = max(1, int(cfg.get("record_segment_mins", self.segment_max_time))) * 60
         today_str = datetime.datetime.now().strftime("%Y-%m-%d")
 
         with self._lock:
+            if state.stop_event.is_set():
+                return
+
             is_open = (self._process is not None) or (self._cv_writer is not None)
             need_rotate = is_open and (
                 (now - self._segment_start_ts >= segment_seconds)
@@ -142,8 +156,13 @@ class VideoRecorderManager:
                     self._process.stdin.write(rec_frame.tobytes())
                 elif self._cv_writer is not None:
                     self._cv_writer.write(rec_frame)
+            except BrokenPipeError:
+                if not state.stop_event.is_set():
+                    sys_logger.warning("[REC] Tiến trình ffmpeg đóng sớm (Broken pipe), tự khởi tạo lại...")
+                self._close_current_segment()
             except Exception as e:
-                sys_logger.error(f"[REC] Lỗi ghi frame: {e}")
+                if not state.stop_event.is_set():
+                    sys_logger.error(f"[REC] Lỗi ghi frame: {e}")
                 self._close_current_segment()
 
     def stop_recording(self) -> None:

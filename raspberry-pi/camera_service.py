@@ -75,6 +75,7 @@ class CameraManager:
                 except Exception as e:
                     sys_logger.error(f"Lỗi phần cứng khi bật camera: {e}")
             elif not turn_on and self.active:
+                self.active = False
                 recorder.stop_recording()
                 try:
                     self.picam2.stop()
@@ -212,7 +213,7 @@ class CameraManager:
 
                 self._draw_overlay(frame, cfg["line_x"], cfg["swap_direction"])
 
-                if need_rec:
+                if need_rec and self.active:
                     recorder.write_frame(frame if use_overlay else clean_frame)
 
                 _, buffer = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 72])

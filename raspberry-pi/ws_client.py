@@ -28,8 +28,8 @@ class CloudWSClient:
                 async with websockets.connect(
                     WS_URL,
                     additional_headers={"Authorization": f"Bearer {WS_TOKEN}"},
-                    ping_interval=10,
-                    ping_timeout=10,
+                    ping_interval=20,
+                    ping_timeout=20,
                     max_size=2**20,
                     compression=None
                 ) as ws:
