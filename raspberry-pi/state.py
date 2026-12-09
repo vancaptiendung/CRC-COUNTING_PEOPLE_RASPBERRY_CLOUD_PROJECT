@@ -19,6 +19,10 @@ class RuntimeState:
             "record_enabled": saved["record_enabled"],
             "record_overlay": saved["record_overlay"],
             "record_segment_mins": saved["record_segment_mins"],
+            "light_auto_mode": saved["light_auto_mode"],
+            "light_dark_lux": saved["light_dark_lux"],
+            "light_bright_lux": saved["light_bright_lux"],
+            "relay_active_low": saved["relay_active_low"],
         }
         self.init_counts = (saved["total_in"], saved["total_out"], saved["in_room"])
 
@@ -40,7 +44,11 @@ class RuntimeState:
             "record_segment_mins": 15,
             "total_in": 0,
             "total_out": 0,
-            "in_room": 0
+            "in_room": 0,
+            "light_auto_mode": True,
+            "light_dark_lux": 35.0,
+            "light_bright_lux": 45.0,
+            "relay_active_low": False
         }
         if os.path.exists(STATE_FILE):
             try:

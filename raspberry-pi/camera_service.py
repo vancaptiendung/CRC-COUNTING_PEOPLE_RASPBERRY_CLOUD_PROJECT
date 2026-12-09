@@ -11,6 +11,8 @@ from state import state
 from tracker import counter
 from database import db
 from recorder import recorder
+from light_service import light_manager
+
 
 class CameraManager:
     def __init__(self):
@@ -25,6 +27,7 @@ class CameraManager:
         self.manual_override_period = None
         self._cam_lock = threading.Lock()
         self._last_tracked_date = datetime.datetime.now().strftime("%Y-%m-%d")
+        self._last_light_window = light_manager.is_light_active_hours()
 
         self.standby_bytes = self._build_standby_frame()
         self.latest_frame = self.standby_bytes
@@ -81,7 +84,6 @@ class CameraManager:
                     self.picam2.stop()
                 except Exception as e:
                     sys_logger.error(f"Lỗi khi dừng camera: {e}")
-                self.active = False
                 self.clear_boxes()
                 with self._frame_lock:
                     self.latest_frame = self.standby_bytes
@@ -120,6 +122,7 @@ class CameraManager:
     def stop(self) -> None:
         self.new_frame_event.set()
         recorder.stop_recording()
+        light_manager.stop()
         try:
             self.upload_queue.put_nowait(None)
         except Exception:
@@ -131,50 +134,69 @@ class CameraManager:
             pass
 
     def _schedule_and_stats_loop(self) -> None:
+        last_sec_tick = -1
+
         while not state.stop_event.is_set():
-            now_str = time.strftime("%H:%M:%S", time.localtime())
-            with state.stats_lock:
-                cur_lost = state.lost_frames_in_sec
-                cur_fps = state.processed_fps
-                state.stats_history.append({
-                    "time": now_str,
-                    "lost": cur_lost,
-                    "fps": cur_fps
-                })
-                state.lost_frames_in_sec = 0
-                state.processed_fps = 0
+            # 1. Cập nhật cảm biến ánh sáng & điều khiển đèn mỗi 0.25s để bật tức thì
+            light_manager.step_control()
 
-            # Chốt sổ log, reset bộ đếm và nén ZIP vào 00:00 sáng
-            today_str = datetime.datetime.now().strftime("%Y-%m-%d")
-            if today_str != self._last_tracked_date:
-                yesterday_str = self._last_tracked_date
-                self._last_tracked_date = today_str
+            cur_sec = int(time.time())
+            if cur_sec != last_sec_tick:
+                last_sec_tick = cur_sec
 
-                c_in, c_out, c_room = counter.get_counts()
-                db.archive_day(c_in, c_out, c_room, target_date=yesterday_str)
-                counter.reset_counts(
-                    actor="SCHEDULE",
-                    reason=f"Chốt sổ & reset bộ đếm lúc 00:00 (ngày {yesterday_str})"
-                )
-                threading.Thread(
-                    target=recorder.archive_and_cleanup,
-                    args=(yesterday_str,),
-                    daemon=True
-                ).start()
+                # 2. Ghi mẫu Telemetry mỗi phút (Lux, số lần bật đèn, CPU, RAM, nhiệt độ Pi)
+                light_manager.sample_minute_telemetry()
 
-            # Lịch bật/tắt phần cứng camera 18:00 - 06:00
-            cfg = state.get_config()
-            current_sleep = self.is_sleep_hours()
-            if self.manual_override_period is not None and self.manual_override_period != current_sleep:
-                self.manual_override_period = None
+                # 3. Cập nhật biểu đồ FPS / Frame bỏ qua mỗi giây
+                now_str = time.strftime("%H:%M:%S", time.localtime())
+                with state.stats_lock:
+                    cur_lost = state.lost_frames_in_sec
+                    cur_fps = state.processed_fps
+                    state.stats_history.append({
+                        "time": now_str,
+                        "lost": cur_lost,
+                        "fps": cur_fps
+                    })
+                    state.lost_frames_in_sec = 0
+                    state.processed_fps = 0
 
-            if cfg["auto_schedule"] and self.manual_override_period is None:
-                if current_sleep and self.active:
-                    self.set_power(False, reset_on_off=False, actor="SCHEDULE", reason="Tự động tắt camera theo lịch 18:00")
-                elif not current_sleep and not self.active:
-                    self.set_power(True, actor="SCHEDULE", reason="Tự động bật camera theo lịch 06:00")
+                # 4. Chốt sổ log, reset bộ đếm và nén ZIP vào 00:00 sáng
+                today_str = datetime.datetime.now().strftime("%Y-%m-%d")
+                if today_str != self._last_tracked_date:
+                    yesterday_str = self._last_tracked_date
+                    self._last_tracked_date = today_str
 
-            state.stop_event.wait(1.0)
+                    c_in, c_out, c_room = counter.get_counts()
+                    db.archive_day(c_in, c_out, c_room, target_date=yesterday_str)
+                    counter.reset_counts(
+                        actor="SCHEDULE",
+                        reason=f"Chốt sổ & reset bộ đếm lúc 00:00 (ngày {yesterday_str})"
+                    )
+                    threading.Thread(
+                        target=recorder.archive_and_cleanup,
+                        args=(yesterday_str,),
+                        daemon=True
+                    ).start()
+
+                # 5. Reset cờ ghi đè thủ công của đèn khi chuyển giao 06:00 / 18:00
+                cur_light_window = light_manager.is_light_active_hours()
+                if cur_light_window != self._last_light_window:
+                    self._last_light_window = cur_light_window
+                    light_manager.manual_override = False
+
+                # 6. Lịch bật/tắt phần cứng camera 18:00 - 06:00
+                cfg = state.get_config()
+                current_sleep = self.is_sleep_hours()
+                if self.manual_override_period is not None and self.manual_override_period != current_sleep:
+                    self.manual_override_period = None
+
+                if cfg["auto_schedule"] and self.manual_override_period is None:
+                    if current_sleep and self.active:
+                        self.set_power(False, reset_on_off=False, actor="SCHEDULE", reason="Tự động tắt camera theo lịch 18:00")
+                    elif not current_sleep and not self.active:
+                        self.set_power(True, actor="SCHEDULE", reason="Tự động bật camera theo lịch 06:00")
+
+            state.stop_event.wait(0.25)
 
     def _capture_loop(self) -> None:
         while not state.stop_event.is_set():
@@ -252,12 +274,15 @@ class CameraManager:
 
     def generate_mjpeg(self):
         while not state.stop_event.is_set():
-            self.new_frame_event.wait(timeout=1.0)
+            self.new_frame_event.wait(timeout=0.1)
+            if state.stop_event.is_set():
+                break
             self.new_frame_event.clear()
             with self._frame_lock:
                 frame_bytes = self.latest_frame
             if frame_bytes:
                 yield (b'--frame\r\n'
                        b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
+
 
 camera_manager = CameraManager()

@@ -58,6 +58,21 @@ class SQLiteHistoryManager:
                     archived_at TEXT NOT NULL
                 )
             """)
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS telemetry_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    log_date TEXT NOT NULL,
+                    hour_num INTEGER NOT NULL,
+                    minute_str TEXT NOT NULL,
+                    lux REAL NOT NULL,
+                    light_on_count INTEGER NOT NULL,
+                    cpu_pct REAL NOT NULL,
+                    ram_pct REAL NOT NULL,
+                    temp_c REAL NOT NULL
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_telemetry_date ON telemetry_logs(log_date);")
             conn.commit()
             conn.close()
 
@@ -186,6 +201,79 @@ class SQLiteHistoryManager:
         except Exception as e:
             return [f"Không đọc được file log: {e}"]
         return []
+
+    def log_telemetry(self, log_date: str, hour_num: int, minute_str: str,
+                      lux: float, light_on_count: int, cpu_pct: float, ram_pct: float, temp_c: float) -> None:
+        try:
+            with self._lock:
+                conn = self._connect()
+                conn.execute(
+                    """INSERT INTO telemetry_logs
+                       (log_date, hour_num, minute_str, lux, light_on_count, cpu_pct, ram_pct, temp_c)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (log_date, hour_num, minute_str, lux, light_on_count, cpu_pct, ram_pct, temp_c)
+                )
+                conn.commit()
+                conn.close()
+        except Exception as e:
+            sys_logger.error(f"Lỗi ghi telemetry_logs: {e}")
+
+    def query_telemetry(self, target_date: str) -> dict:
+        with self._lock:
+            conn = self._connect()
+            minute_rows = conn.execute(
+                """SELECT hour_num, minute_str, lux, light_on_count, cpu_pct, ram_pct, temp_c
+                   FROM telemetry_logs WHERE log_date = ? ORDER BY id ASC""",
+                (target_date,)
+            ).fetchall()
+
+            hourly_rows = conn.execute(
+                """SELECT hour_num,
+                          ROUND(AVG(lux), 1) AS avg_lux,
+                          SUM(light_on_count) AS total_on,
+                          ROUND(AVG(cpu_pct), 1) AS avg_cpu,
+                          ROUND(AVG(ram_pct), 1) AS avg_ram,
+                          ROUND(AVG(temp_c), 1) AS avg_temp
+                   FROM telemetry_logs WHERE log_date = ?
+                   GROUP BY hour_num ORDER BY hour_num ASC""",
+                (target_date,)
+            ).fetchall()
+            conn.close()
+
+        hourly_map = {r["hour_num"]: dict(r) for r in hourly_rows}
+        hourly_24 = []
+        for h in range(24):
+            if h in hourly_map:
+                hourly_24.append(hourly_map[h])
+            else:
+                hourly_24.append({
+                    "hour_num": h, "avg_lux": 0, "total_on": 0,
+                    "avg_cpu": 0, "avg_ram": 0, "avg_temp": 0
+                })
+
+        return {
+            "date": target_date,
+            "hourly": hourly_24,
+            "minutes": [dict(r) for r in minute_rows]
+        }
+
+    def export_telemetry_csv(self, target_date: str) -> str:
+        with self._lock:
+            conn = self._connect()
+            rows = conn.execute(
+                """SELECT log_date, minute_str, lux, light_on_count, cpu_pct, ram_pct, temp_c
+                   FROM telemetry_logs WHERE log_date = ? ORDER BY id ASC""",
+                (target_date,)
+            ).fetchall()
+            conn.close()
+
+        output = io.StringIO()
+        output.write("\ufeff")
+        writer = csv.writer(output)
+        writer.writerow(["Ngay", "Phut", "Do Sang (Lux)", "So Lan Bat Den", "CPU (%)", "RAM (%)", "Nhiet Do Pi (C)"])
+        for r in rows:
+            writer.writerow(list(r))
+        return output.getvalue()
 
 
 db = SQLiteHistoryManager()

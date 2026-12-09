@@ -192,6 +192,10 @@ class VideoRecorderManager:
             csv_path = os.path.join(day_dir, f"lab_traffic_{target_date}.csv")
             with open(csv_path, "w", encoding="utf-8") as f:
                 f.write(db.export_csv(target_date))
+            
+            telem_csv_path = os.path.join(day_dir, f"lab_telemetry_{target_date}.csv")
+            with open(telem_csv_path, "w", encoding="utf-8") as f:
+                f.write(db.export_telemetry_csv(target_date))
 
             with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
                 for root, _, files in os.walk(day_dir):

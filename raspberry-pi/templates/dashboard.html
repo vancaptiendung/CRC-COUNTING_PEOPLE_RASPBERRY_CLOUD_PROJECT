@@ -17,6 +17,7 @@
             --accent-amber: #f59e0b;
             --accent-blue: #38bdf8;
             --accent-red: #ef4444;
+            --accent-purple: #a855f7;
         }
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
@@ -26,7 +27,7 @@
             padding: 20px;
             min-height: 100vh;
         }
-        .container { max-width: 1200px; margin: 0 auto; }
+        .container { max-width: 1220px; margin: 0 auto; }
         header {
             display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
             gap: 12px; padding-bottom: 18px; margin-bottom: 20px; border-bottom: 1px solid var(--border);
@@ -81,6 +82,8 @@
         .c-green { color: var(--accent-green); }
         .c-amber { color: var(--accent-amber); }
         .c-blue { color: var(--accent-blue); }
+        .c-red { color: var(--accent-red); }
+        .c-purple { color: var(--accent-purple); }
 
         .step-btns { display: flex; justify-content: center; gap: 8px; margin-top: 8px; }
         .step-btns button {
@@ -90,15 +93,15 @@
         }
         .step-btns button:hover { background: #29354d; }
 
-        .perf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+        .perf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
         .perf-box {
             background: var(--bg-elevated); border: 1px solid var(--border);
-            border-radius: 10px; padding: 12px; display: flex; justify-content: space-between; align-items: center;
+            border-radius: 10px; padding: 11px 12px; display: flex; justify-content: space-between; align-items: center;
         }
         .perf-box span { font-size: 12px; color: var(--text-muted); }
-        .perf-box strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+        .perf-box strong { font-size: 15px; font-variant-numeric: tabular-nums; }
 
-        .control-group { display: flex; flex-direction: column; gap: 14px; }
+        .control-group { display: flex; flex-direction: column; gap: 13px; }
         .slider-header { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; }
         input[type=range] { width: 100%; accent-color: var(--accent-blue); cursor: pointer; }
 
@@ -117,6 +120,31 @@
         }
         .btn.danger:hover { background: rgba(239, 68, 68, 0.22); }
 
+        .switch-row {
+            display: flex; justify-content: space-between; align-items: center; gap: 10px;
+            background: var(--bg-elevated); border: 1px solid var(--border);
+            border-radius: 8px; padding: 10px 12px;
+        }
+        .switch-row .info strong { display: block; font-size: 13px; }
+        .switch-row .info span { font-size: 11px; color: var(--text-muted); }
+        .switch { position: relative; display: inline-block; width: 46px; height: 24px; flex-shrink: 0; }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .slider-sw {
+            position: absolute; cursor: pointer; inset: 0;
+            background-color: #334155; transition: 0.2s; border-radius: 999px;
+        }
+        .slider-sw:before {
+            position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px;
+            background-color: #f8fafc; transition: 0.2s; border-radius: 50%;
+        }
+        input:checked + .slider-sw { background-color: var(--accent-green); }
+        input:checked + .slider-sw:before { transform: translateX(22px); }
+
+        .light-warn {
+            display: none; padding: 8px 10px; border-radius: 8px; font-size: 12px;
+            background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.4); color: #fcd34d;
+        }
+
         .rec-row {
             display: flex; align-items: center; justify-content: space-between; gap: 8px;
             background: var(--bg-elevated); border: 1px solid var(--border);
@@ -127,6 +155,11 @@
             color: var(--text-main); padding: 5px 8px; border-radius: 6px; font-size: 13px;
         }
         .note { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+
+        .telemetry-grid {
+            display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px;
+        }
+        @media (max-width: 960px) { .telemetry-grid { grid-template-columns: 1fr; } }
 
         .logs-section { margin-top: 20px; }
         .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
@@ -186,14 +219,15 @@
         body.is-admin .admin-only.grid-box { display: grid !important; }
 
         .modal-backdrop {
-            display: none; position: fixed; inset: 0; background: rgba(5, 8, 15, 0.75);
-            backdrop-filter: blur(4px); z-index: 50; justify-content: center; align-items: center;
+            display: none; position: fixed; inset: 0; background: rgba(5, 8, 15, 0.8);
+            backdrop-filter: blur(4px); z-index: 50; justify-content: center; align-items: center; padding: 16px;
         }
         .modal-backdrop.open { display: flex; }
         .modal {
             background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
             padding: 24px; width: 100%; max-width: 360px; box-shadow: 0 20px 40px rgba(0,0,0,0.5);
         }
+        .modal.modal-wide { max-width: 1060px; width: 96%; }
         .modal h3 { font-size: 17px; margin-bottom: 6px; }
         .modal p { font-size: 13px; color: var(--text-muted); margin-bottom: 16px; }
         .modal input[type=password] {
@@ -236,6 +270,65 @@
                     <div class="card-header"><span>Hiệu Suất Truyền Tải AI (60s gần nhất)</span></div>
                     <canvas id="lossChart" height="95"></canvas>
                 </div>
+
+                <div class="card admin-only block">
+                    <div class="card-header">
+                        <span>Điều Khiển Đèn Trợ Sáng (BH1750 • 06:00–18:00)</span>
+                        <span id="lux_badge" class="c-blue">-- Lux</span>
+                    </div>
+                    <div class="control-group">
+                        <div class="perf-grid" style="margin-top:0;">
+                            <div class="perf-box">
+                                <span>Cảm biến BH1750</span>
+                                <strong class="c-blue" id="bh_lux">-- lx</strong>
+                            </div>
+                            <div class="perf-box">
+                                <span>Trạng thái Đèn</span>
+                                <strong id="bh_light_state">--</strong>
+                            </div>
+                        </div>
+
+                        <div class="light-warn" id="light_warn_box"></div>
+
+                        <div class="btn-grid">
+                            <button class="btn" id="btn_light_power" onclick="toggleLightPower()">
+                                💡 Đèn: --
+                            </button>
+                            <button class="btn" id="btn_light_auto" onclick="toggleLightAuto()">
+                                🤖 Tự động: --
+                            </button>
+                        </div>
+
+                        <div>
+                            <div class="slider-header">
+                                <span>Ngưỡng BẬT đèn (Tối hơn mức này bật ngay)</span>
+                                <strong class="c-blue"><span id="dark_lux_val">35</span> Lux</strong>
+                            </div>
+                            <input type="range" id="dark_lux_slider" min="5" max="200" step="1" value="35"
+                                   oninput="previewDarkLux(this.value)" onchange="commitDarkLux(this.value)">
+                        </div>
+
+                        <div>
+                            <div class="slider-header">
+                                <span>Ngưỡng TẮT đèn (Sáng hơn mức này sau 7.5s sẽ tắt)</span>
+                                <strong class="c-green"><span id="bright_lux_val">45</span> Lux</strong>
+                            </div>
+                            <input type="range" id="bright_lux_slider" min="10" max="250" step="1" value="45"
+                                   oninput="previewBrightLux(this.value)" onchange="commitBrightLux(this.value)">
+                        </div>
+
+                        <div class="switch-row">
+                            <div class="info">
+                                <strong>Đảo chiều kích Relay (Active-LOW)</strong>
+                                <span>Gạt bật nếu module Relay kích hoạt ở mức 0V</span>
+                            </div>
+                            <label class="switch">
+                                <input type="checkbox" id="sw_relay_pol" onchange="toggleRelayPol(this.checked)">
+                                <span class="slider-sw"></span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <div class="right-col">
@@ -272,6 +365,14 @@
                         <div class="perf-box">
                             <span>Độ trễ E2E</span>
                             <strong class="c-amber" id="e2e">0 ms</strong>
+                        </div>
+                        <div class="perf-box">
+                            <span>CPU / RAM Pi</span>
+                            <strong class="c-blue" id="pi_load">--% / --%</strong>
+                        </div>
+                        <div class="perf-box">
+                            <span>Nhiệt độ Pi</span>
+                            <strong class="c-amber" id="pi_temp">-- °C</strong>
                         </div>
                     </div>
                 </div>
@@ -318,11 +419,30 @@
                         </div>
 
                         <p class="note">
-                            • <b>18:00–06:00</b>: Tự tắt camera & dừng ghi hình.<br>
-                            • <b>00:00 sáng</b>: Chốt sổ log, reset đếm & nén ZIP (kèm mã SHA-256) toàn bộ video ngày cũ.
+                            • <b>Đèn trợ sáng</b>: Tự động bật khi &lt; 35 Lux, tắt khi &gt; 45 Lux trong khung <b>06:00–18:00</b> (khóa an toàn tối thiểu <b>7.5s</b> sau khi bật).<br>
+                            • <b>00:00 sáng</b>: Chốt sổ log, xuất Telemetry ngày & nén ZIP toàn bộ video ngày cũ.
                         </p>
                     </div>
                 </div>
+            </div>
+        </div>
+
+        <div class="telemetry-grid admin-only grid-box">
+            <div class="card">
+                <div class="card-header">
+                    <span>Ánh Sáng & Số Lần Bật Đèn Theo Giờ (00h–23h)</span>
+                    <button class="btn active" style="padding:5px 10px; font-size:12px;" onclick="openMinuteZoom()">
+                        🔍 Phóng to từng phút
+                    </button>
+                </div>
+                <canvas id="lightHourlyChart" height="130"></canvas>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span>CPU, RAM & Nhiệt Độ Raspberry Pi Theo Giờ (00h–23h)</span>
+                </div>
+                <canvas id="sysHourlyChart" height="130"></canvas>
             </div>
         </div>
 
@@ -330,7 +450,7 @@
             <div class="card-header">
                 <span>Dữ Liệu Lịch Sử & Nhật Ký Vận Hành</span>
                 <div class="log-toolbar">
-                    <input type="date" id="log_date" onchange="loadHistory()" />
+                    <input type="date" id="log_date" onchange="onDateChange()" />
                     <button class="btn" onclick="refreshAllLogs()">🔄 Làm mới</button>
                     <button class="btn active" onclick="exportTrafficCSV()">📥 Xuất Báo Cáo CSV</button>
                 </div>
@@ -382,7 +502,7 @@
                 <table>
                     <thead>
                         <tr>
-                            <th>Tên gói lưu trữ (Video + CSV)</th>
+                            <th>Tên gói lưu trữ (Video + CSV + Telemetry)</th>
                             <th style="width:130px;">Dung lượng</th>
                             <th style="width:170px;">Thời điểm nén</th>
                             <th style="width:130px;">Tải xuống</th>
@@ -396,10 +516,25 @@
         </div>
     </div>
 
+    <div class="modal-backdrop" id="minute_zoom_modal">
+        <div class="modal modal-wide">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                <div>
+                    <h3>Chi Tiết Cường Độ Sáng (Lux) & Số Lần Bật Đèn Theo Từng Phút</h3>
+                    <p style="margin-bottom:0;" id="zoom_date_label">Dữ liệu tính từ 00:00 đến 23:59</p>
+                </div>
+                <button class="btn" onclick="closeMinuteZoom()">✕ Đóng</button>
+            </div>
+            <div style="background:var(--bg-body); border:1px solid var(--border); border-radius:12px; padding:14px;">
+                <canvas id="lightMinuteChart" height="125"></canvas>
+            </div>
+        </div>
+    </div>
+
     <div class="modal-backdrop" id="login_modal">
         <div class="modal">
             <h3>Đăng Nhập Quản Trị</h3>
-            <p>Nhập mật khẩu quản trị viên để mở khóa điều khiển, ghi hình, báo cáo SQLite và log hệ thống.</p>
+            <p>Nhập mật khẩu quản trị viên để mở khóa điều khiển camera, đèn trợ sáng, ghi hình và biểu đồ hệ thống.</p>
             <form onsubmit="submitLogin(event)">
                 <input type="password" id="admin_pwd" placeholder="Mật khẩu quản trị..." required />
                 <div class="err-msg" id="login_err">Mật khẩu không chính xác!</div>
@@ -420,17 +555,22 @@
             auto_schedule: true,
             record_enabled: true,
             record_overlay: true,
-            record_segment_mins: 15
+            record_segment_mins: 15,
+            light_auto_mode: true,
+            light_dark_lux: 35,
+            light_bright_lux: 45,
+            relay_active_low: false
         };
         let isCamActive = true;
+        let lightStatus = { lux: 0, sensor_ok: false, light_on: false, remain_lock_sec: 0 };
         let sliderDragging = false;
         let currentTab = 'traffic';
+        let cachedMinutesData = [];
 
         const todayLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0];
         document.getElementById('log_date').value = todayLocal;
 
-        const ctx = document.getElementById('lossChart').getContext('2d');
-        const chart = new Chart(ctx, {
+        const chart = new Chart(document.getElementById('lossChart').getContext('2d'), {
             type: 'bar',
             data: {
                 labels: [],
@@ -448,6 +588,98 @@
                 }
             }
         });
+
+        const lightHourlyChart = new Chart(document.getElementById('lightHourlyChart').getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: Array.from({length: 24}, (_, i) => String(i).padStart(2, '0') + 'h'),
+                datasets: [
+                    { label: 'Độ sáng TB (Lux)', data: [], backgroundColor: '#38bdf8', borderRadius: 3, yAxisID: 'y' },
+                    { label: 'Số lần bật đèn', data: [], backgroundColor: '#f59e0b', borderRadius: 3, yAxisID: 'y1' }
+                ]
+            },
+            options: {
+                animation: false,
+                plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 } } } },
+                scales: {
+                    x: { ticks: { color: '#64748b', font: { size: 10 } }, grid: { display: false } },
+                    y: { beginAtZero: true, position: 'left', ticks: { color: '#38bdf8' }, grid: { color: '#1e293b' } },
+                    y1: { beginAtZero: true, position: 'right', ticks: { color: '#f59e0b', stepSize: 1 }, grid: { display: false } }
+                }
+            }
+        });
+
+        const sysHourlyChart = new Chart(document.getElementById('sysHourlyChart').getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: Array.from({length: 24}, (_, i) => String(i).padStart(2, '0') + 'h'),
+                datasets: [
+                    { label: 'CPU (%)', data: [], backgroundColor: '#10b981', borderRadius: 3 },
+                    { label: 'RAM (%)', data: [], backgroundColor: '#a855f7', borderRadius: 3 },
+                    { label: 'Nhiệt độ (°C)', data: [], backgroundColor: '#ef4444', borderRadius: 3 }
+                ]
+            },
+            options: {
+                animation: false,
+                plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 } } } },
+                scales: {
+                    x: { ticks: { color: '#64748b', font: { size: 10 } }, grid: { display: false } },
+                    y: { beginAtZero: true, max: 100, ticks: { color: '#64748b' }, grid: { color: '#1e293b' } }
+                }
+            }
+        });
+
+        const lightMinuteChart = new Chart(document.getElementById('lightMinuteChart').getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        type: 'line',
+                        label: 'Độ sáng (Lux)',
+                        data: [],
+                        borderColor: '#38bdf8',
+                        backgroundColor: 'rgba(56, 189, 248, 0.15)',
+                        fill: true,
+                        tension: 0.25,
+                        pointRadius: 1.5,
+                        yAxisID: 'y'
+                    },
+                    {
+                        type: 'bar',
+                        label: 'Số lần bật đèn / phút',
+                        data: [],
+                        backgroundColor: '#f59e0b',
+                        borderRadius: 2,
+                        yAxisID: 'y1'
+                    }
+                ]
+            },
+            options: {
+                animation: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: { legend: { labels: { color: '#94a3b8', font: { size: 12 } } } },
+                scales: {
+                    x: { ticks: { color: '#64748b', maxTicksLimit: 24 }, grid: { display: false } },
+                    y: { beginAtZero: true, position: 'left', ticks: { color: '#38bdf8' }, grid: { color: '#1e293b' } },
+                    y1: { beginAtZero: true, position: 'right', ticks: { color: '#f59e0b', stepSize: 1 }, grid: { display: false } }
+                }
+            }
+        });
+
+        function openMinuteZoom() {
+            const selectedDate = document.getElementById('log_date').value;
+            document.getElementById('zoom_date_label').innerText = `Dữ liệu chi tiết từng phút trong ngày ${selectedDate} (tính từ 00:00)`;
+            lightMinuteChart.data.labels = cachedMinutesData.map(m => m.minute_str);
+            lightMinuteChart.data.datasets[0].data = cachedMinutesData.map(m => m.lux);
+            lightMinuteChart.data.datasets[1].data = cachedMinutesData.map(m => m.light_on_count);
+            lightMinuteChart.update();
+            document.getElementById('minute_zoom_modal').classList.add('open');
+        }
+
+        function closeMinuteZoom() {
+            document.getElementById('minute_zoom_modal').classList.remove('open');
+        }
 
         function switchTab(tabName) {
             currentTab = tabName;
@@ -469,7 +701,7 @@
             if (isAdmin) {
                 btnAuth.innerText = '🔓 Đăng xuất Admin';
                 btnAuth.classList.add('logged');
-                sub.innerText = 'Chế độ Quản trị viên • Toàn quyền điều khiển, ghi hình & tra cứu dữ liệu';
+                sub.innerText = 'Chế độ Quản trị viên • Toàn quyền điều khiển, đèn trợ sáng & biểu đồ hệ thống';
                 if (changed) refreshAllLogs();
             } else {
                 btnAuth.innerText = '🔒 Quản trị viên';
@@ -552,6 +784,28 @@
             refreshAllLogs();
         }
 
+        function showLightWarn(msg) {
+            const box = document.getElementById('light_warn_box');
+            box.innerText = '⚠️ ' + msg;
+            box.style.display = 'block';
+            clearTimeout(box._timer);
+            box._timer = setTimeout(() => { box.style.display = 'none'; }, 4000);
+        }
+
+        async function toggleLightPower() {
+            const res = await adminPost('/api/light_power', { turn_on: !lightStatus.light_on });
+            if (!res) return;
+            let d = {};
+            try { d = await res.json(); } catch (e) {}
+            if (!res.ok) {
+                showLightWarn(d.detail || 'Quy tắc an toàn 7.5s: Vui lòng đợi thêm trước khi tắt đèn!');
+                return;
+            }
+            lightStatus = d.light;
+            syncUI();
+            refreshAllLogs();
+        }
+
         async function manualAdjust(target, delta) {
             const res = await adminPost('/api/manual_count', { target, delta });
             if (!res) return;
@@ -573,6 +827,34 @@
             return String(str).replace(/[&<>"']/g, m => ({
                 '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
             }[m]));
+        }
+
+        async function loadTelemetry() {
+            if (!isAdmin) return;
+            const selectedDate = document.getElementById('log_date').value;
+            try {
+                const res = await fetch(`/api/telemetry?date=${encodeURIComponent(selectedDate)}`);
+                if (res.status === 401) { setAdminRole(false); return; }
+                const data = await res.json();
+
+                const hourly = data.hourly || [];
+                lightHourlyChart.data.datasets[0].data = hourly.map(h => h.avg_lux);
+                lightHourlyChart.data.datasets[1].data = hourly.map(h => h.total_on);
+                lightHourlyChart.update();
+
+                sysHourlyChart.data.datasets[0].data = hourly.map(h => h.avg_cpu);
+                sysHourlyChart.data.datasets[1].data = hourly.map(h => h.avg_ram);
+                sysHourlyChart.data.datasets[2].data = hourly.map(h => h.avg_temp);
+                sysHourlyChart.update();
+
+                cachedMinutesData = data.minutes || [];
+                if (document.getElementById('minute_zoom_modal').classList.contains('open')) {
+                    lightMinuteChart.data.labels = cachedMinutesData.map(m => m.minute_str);
+                    lightMinuteChart.data.datasets[0].data = cachedMinutesData.map(m => m.lux);
+                    lightMinuteChart.data.datasets[1].data = cachedMinutesData.map(m => m.light_on_count);
+                    lightMinuteChart.update();
+                }
+            } catch (e) {}
         }
 
         async function loadHistory() {
@@ -678,8 +960,14 @@
             } catch (e) {}
         }
 
+        function onDateChange() {
+            loadHistory();
+            loadTelemetry();
+        }
+
         function refreshAllLogs() {
             loadHistory();
+            loadTelemetry();
             loadArchives();
             loadSystemLog();
         }
@@ -699,6 +987,46 @@
             btnCam.innerText = isCamActive ? '🟢 Camera Đang BẬT (Bấm để Tắt)' : '🟡 Camera Đang TẮT (Bấm để Bật thủ công)';
             btnCam.classList.toggle('active', isCamActive);
             btnCam.classList.toggle('cam-off', !isCamActive);
+
+            const luxText = lightStatus.sensor_ok ? `${lightStatus.lux} Lux` : 'LỖI I2C';
+            document.getElementById('lux_badge').innerText = luxText;
+            document.getElementById('bh_lux').innerText = lightStatus.sensor_ok ? `${lightStatus.lux} lx` : 'Lỗi cảm biến';
+
+            const stEl = document.getElementById('bh_light_state');
+            if (lightStatus.light_on) {
+                stEl.innerText = lightStatus.remain_lock_sec > 0
+                    ? `ĐANG BẬT (Khóa ${lightStatus.remain_lock_sec}s)`
+                    : 'ĐANG BẬT';
+                stEl.className = 'c-green';
+            } else {
+                stEl.innerText = 'ĐANG TẮT';
+                stEl.className = 'c-amber';
+            }
+
+            const btnLightPow = document.getElementById('btn_light_power');
+            btnLightPow.innerText = lightStatus.light_on ? '💡 Đèn: ĐANG BẬT (Tắt)' : '🌑 Đèn: ĐANG TẮT (Bật)';
+            btnLightPow.classList.toggle('active', lightStatus.light_on);
+            btnLightPow.classList.toggle('cam-off', !lightStatus.light_on);
+
+            const btnLightAuto = document.getElementById('btn_light_auto');
+            const autoOn = (currentCfg.light_auto_mode !== false) && !lightStatus.manual_override;
+            btnLightAuto.innerText = autoOn ? '🤖 Tự động: ĐANG BẬT' : '✋ Thủ công (Bấm bật Auto)';
+            btnLightAuto.classList.toggle('active', autoOn);
+
+            document.getElementById('sw_relay_pol').checked = Boolean(currentCfg.relay_active_low);
+
+            if (!sliderDragging) {
+                document.getElementById('line_slider').value = currentCfg.line_x;
+                document.getElementById('line_val').innerText = currentCfg.line_x;
+
+                const darkLux = currentCfg.light_dark_lux ?? 35;
+                document.getElementById('dark_lux_slider').value = darkLux;
+                document.getElementById('dark_lux_val').innerText = darkLux;
+
+                const brightLux = currentCfg.light_bright_lux ?? 45;
+                document.getElementById('bright_lux_slider').value = brightLux;
+                document.getElementById('bright_lux_val').innerText = brightLux;
+            }
 
             const btnRec = document.getElementById('btn_rec');
             const recOn = currentCfg.record_enabled !== false;
@@ -727,12 +1055,16 @@
                 ? 'Lịch tự tắt 18:00–06:00: ĐANG BẬT'
                 : 'Lịch tự tắt 18:00–06:00: ĐÃ TẮT (Chạy 24/7)';
             btnSched.classList.toggle('active', currentCfg.auto_schedule);
-
-            if (!sliderDragging) {
-                document.getElementById('line_slider').value = currentCfg.line_x;
-                document.getElementById('line_val').innerText = currentCfg.line_x;
-            }
         }
+
+        function toggleLightAuto() { postSettings({ light_auto_mode: true }); }
+        function toggleRelayPol(checked) { postSettings({ relay_active_low: checked }); }
+
+        function previewDarkLux(val) { sliderDragging = true; document.getElementById('dark_lux_val').innerText = val; }
+        function commitDarkLux(val) { sliderDragging = false; postSettings({ light_dark_lux: parseFloat(val) }); }
+
+        function previewBrightLux(val) { sliderDragging = true; document.getElementById('bright_lux_val').innerText = val; }
+        function commitBrightLux(val) { sliderDragging = false; postSettings({ light_bright_lux: parseFloat(val) }); }
 
         function toggleRecord() { postSettings({ record_enabled: !(currentCfg.record_enabled !== false) }); }
         function toggleRecOverlay() { postSettings({ record_overlay: !(currentCfg.record_overlay !== false) }); }
@@ -777,6 +1109,12 @@
                     document.getElementById('dot_ws').classList.toggle('on', d.ws_connected);
                     document.getElementById('txt_ws').innerText = d.ws_connected ? 'Cloud AI: Đã kết nối' : 'Cloud AI: Mất kết nối';
 
+                    if (d.light) {
+                        lightStatus = d.light;
+                        document.getElementById('pi_load').innerText = `${d.light.cpu_pct}% / ${d.light.ram_pct}%`;
+                        document.getElementById('pi_temp').innerText = `${d.light.temp_c} °C`;
+                    }
+
                     currentCfg = d.config;
                     chart.data.labels = d.history.map(h => h.time);
                     chart.data.datasets[0].data = d.history.map(h => h.fps);
@@ -785,6 +1123,9 @@
 
                     if (Date.now() - lastLogPoll > 5000) {
                         lastLogPoll = Date.now();
+                        if (document.getElementById('log_date').value === todayLocal) {
+                            loadTelemetry();
+                        }
                         if (currentTab === 'sys') loadSystemLog();
                         else if (currentTab === 'archives') loadArchives();
                         else if (document.getElementById('log_date').value === todayLocal) loadHistory();
