@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lab Room Monitor — Đếm Người AI</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --bg-body: #0b0f19;
+            --bg-card: #131a2a;
+            --bg-elevated: #1c2539;
+            --border: #26324b;
+            --text-main: #f1f5f9;
+            --text-muted: #94a3b8;
+            --accent-green: #10b981;
+            --accent-amber: #f59e0b;
+            --accent-blue: #38bdf8;
+            --accent-red: #ef4444;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            background: var(--bg-body);
+            color: var(--text-main);
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            padding: 20px;
+            min-height: 100vh;
+        }
+        .container { max-width: 1200px; margin: 0 auto; }
+        header {
+            display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+            gap: 12px; padding-bottom: 18px; margin-bottom: 20px; border-bottom: 1px solid var(--border);
+        }
+        .title-group h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
+        .title-group p { font-size: 13px; color: var(--text-muted); margin-top: 2px; }
+        .badges { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        .badge {
+            display: inline-flex; align-items: center; gap: 6px;
+            background: var(--bg-card); border: 1px solid var(--border);
+            padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+        }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-red); }
+        .dot.on { background: var(--accent-green); box-shadow: 0 0 8px var(--accent-green); }
+
+        .auth-btn {
+            background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.4);
+            color: var(--accent-blue); padding: 6px 14px; border-radius: 999px;
+            font-size: 12px; font-weight: 600; cursor: pointer; transition: 0.15s;
+        }
+        .auth-btn:hover { background: rgba(56, 189, 248, 0.25); }
+        .auth-btn.logged {
+            background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5;
+        }
+
+        .grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 20px; }
+        @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+
+        .card {
+            background: var(--bg-card); border: 1px solid var(--border);
+            border-radius: 14px; padding: 16px;
+        }
+        .card-header {
+            display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+            margin-bottom: 12px; font-size: 13px; font-weight: 600; color: var(--text-muted);
+            text-transform: uppercase; letter-spacing: 0.5px;
+        }
+        .video-wrap {
+            position: relative; width: 100%; border-radius: 10px; overflow: hidden;
+            background: #000; border: 1px solid var(--border); aspect-ratio: 4 / 3;
+        }
+        .video-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+        .right-col { display: flex; flex-direction: column; gap: 16px; }
+        .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+        .kpi-box {
+            background: var(--bg-elevated); border: 1px solid var(--border);
+            border-radius: 12px; padding: 16px 10px; text-align: center;
+        }
+        .kpi-label { font-size: 11px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; }
+        .kpi-val { font-size: 32px; font-weight: 800; margin: 8px 0 4px; font-variant-numeric: tabular-nums; }
+        .c-green { color: var(--accent-green); }
+        .c-amber { color: var(--accent-amber); }
+        .c-blue { color: var(--accent-blue); }
+
+        .step-btns { display: flex; justify-content: center; gap: 8px; margin-top: 8px; }
+        .step-btns button {
+            width: 34px; height: 28px; border-radius: 6px; border: 1px solid var(--border);
+            background: var(--bg-card); color: var(--text-main); font-size: 16px; font-weight: bold;
+            cursor: pointer; transition: 0.15s;
+        }
+        .step-btns button:hover { background: #29354d; }
+
+        .perf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+        .perf-box {
+            background: var(--bg-elevated); border: 1px solid var(--border);
+            border-radius: 10px; padding: 12px; display: flex; justify-content: space-between; align-items: center;
+        }
+        .perf-box span { font-size: 12px; color: var(--text-muted); }
+        .perf-box strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+
+        .control-group { display: flex; flex-direction: column; gap: 14px; }
+        .slider-header { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; }
+        input[type=range] { width: 100%; accent-color: var(--accent-blue); cursor: pointer; }
+
+        .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .btn {
+            padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
+            background: var(--bg-elevated); color: var(--text-main); font-size: 13px; font-weight: 600;
+            cursor: pointer; transition: 0.15s; text-align: center; text-decoration: none; display: inline-block;
+        }
+        .btn:hover { background: #26334d; }
+        .btn.active { border-color: var(--accent-green); color: var(--accent-green); background: rgba(16, 185, 129, 0.1); }
+        .btn.cam-off { border-color: var(--accent-amber); color: var(--accent-amber); background: rgba(245, 158, 11, 0.12); }
+        .btn.danger {
+            grid-column: span 2; background: rgba(239, 68, 68, 0.12);
+            border-color: rgba(239, 68, 68, 0.4); color: #fca5a5;
+        }
+        .btn.danger:hover { background: rgba(239, 68, 68, 0.22); }
+
+        .rec-row {
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            background: var(--bg-elevated); border: 1px solid var(--border);
+            border-radius: 8px; padding: 8px 12px; font-size: 13px;
+        }
+        .rec-row select {
+            background: var(--bg-body); border: 1px solid var(--border);
+            color: var(--text-main); padding: 5px 8px; border-radius: 6px; font-size: 13px;
+        }
+        .note { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+
+        .logs-section { margin-top: 20px; }
+        .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+        .tab-btn {
+            padding: 7px 14px; border-radius: 8px; border: 1px solid transparent;
+            background: transparent; color: var(--text-muted); font-size: 13px; font-weight: 600; cursor: pointer;
+        }
+        .tab-btn.active {
+            background: var(--bg-elevated); border-color: var(--border); color: var(--accent-blue);
+        }
+        .log-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+        .log-toolbar input[type=date] {
+            background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-main);
+            padding: 7px 10px; border-radius: 8px; font-size: 13px;
+        }
+        .summary-strip {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 10px; margin-bottom: 14px;
+        }
+        .sum-pill {
+            background: var(--bg-elevated); border: 1px solid var(--border);
+            border-radius: 10px; padding: 10px 12px;
+        }
+        .sum-pill .lbl { font-size: 11px; color: var(--text-muted); text-transform: uppercase; }
+        .sum-pill .val { font-size: 17px; font-weight: 700; margin-top: 3px; }
+
+        .table-wrap {
+            max-height: 340px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px;
+        }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+        thead { position: sticky; top: 0; background: var(--bg-elevated); z-index: 2; }
+        th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+        th { color: var(--text-muted); font-size: 11px; text-transform: uppercase; font-weight: 600; }
+        tr:hover td { background: rgba(255, 255, 255, 0.02); }
+
+        .tag {
+            display: inline-block; padding: 3px 8px; border-radius: 6px;
+            font-size: 11px; font-weight: 700;
+        }
+        .tag-in { background: rgba(16, 185, 129, 0.15); color: #34d399; }
+        .tag-out { background: rgba(245, 158, 11, 0.15); color: #fbbf24; }
+        .tag-adj { background: rgba(168, 85, 247, 0.15); color: #d8b4fe; }
+        .tag-actor { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; }
+
+        .sys-console {
+            background: #070a11; border: 1px solid var(--border); border-radius: 10px;
+            padding: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12px; line-height: 1.6; color: #cbd5e1; max-height: 340px; overflow-y: auto;
+            white-space: pre-wrap; word-break: break-word;
+        }
+        .log-err { color: #fca5a5; }
+        .log-warn { color: #fcd34d; }
+
+        .admin-only { display: none !important; }
+        body.is-admin .admin-only { display: flex !important; }
+        body.is-admin .admin-only.block { display: block !important; }
+        body.is-admin .admin-only.grid-box { display: grid !important; }
+
+        .modal-backdrop {
+            display: none; position: fixed; inset: 0; background: rgba(5, 8, 15, 0.75);
+            backdrop-filter: blur(4px); z-index: 50; justify-content: center; align-items: center;
+        }
+        .modal-backdrop.open { display: flex; }
+        .modal {
+            background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
+            padding: 24px; width: 100%; max-width: 360px; box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+        }
+        .modal h3 { font-size: 17px; margin-bottom: 6px; }
+        .modal p { font-size: 13px; color: var(--text-muted); margin-bottom: 16px; }
+        .modal input[type=password] {
+            width: 100%; padding: 11px 12px; border-radius: 8px; border: 1px solid var(--border);
+            background: var(--bg-body); color: var(--text-main); font-size: 14px; margin-bottom: 12px;
+        }
+        .modal input[type=password]:focus { outline: none; border-color: var(--accent-blue); }
+        .modal-actions { display: flex; gap: 10px; }
+        .err-msg { color: #fca5a5; font-size: 12px; margin-bottom: 10px; display: none; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="title-group">
+                <h1>Giám Sát Phòng Lab</h1>
+                <p id="role_subtitle">Chế độ xem công khai • Cập nhật thời gian thực</p>
+            </div>
+            <div class="badges">
+                <div class="badge"><span class="dot" id="dot_cam"></span><span id="txt_cam">Camera: --</span></div>
+                <div class="badge admin-only"><span class="dot" id="dot_ws"></span><span id="txt_ws">Cloud AI: --</span></div>
+                <div class="badge">🕒 <span id="srv_time">--:--:--</span></div>
+                <button class="auth-btn" id="btn_auth" onclick="handleAuthClick()">🔒 Quản trị viên</button>
+            </div>
+        </header>
+
+        <div class="grid">
+            <div style="display:flex; flex-direction:column; gap:16px;">
+                <div class="card">
+                    <div class="card-header">
+                        <span>Camera Trực Tiếp</span>
+                        <span id="dir_badge" style="color:var(--accent-green)">Trái: TRONG | Phải: NGOÀI</span>
+                    </div>
+                    <div class="video-wrap">
+                        <img src="/video_feed" alt="Camera Stream" />
+                    </div>
+                </div>
+
+                <div class="card admin-only block">
+                    <div class="card-header"><span>Hiệu Suất Truyền Tải AI (60s gần nhất)</span></div>
+                    <canvas id="lossChart" height="95"></canvas>
+                </div>
+            </div>
+
+            <div class="right-col">
+                <div class="card">
+                    <div class="card-header"><span>Số Lượng Người Hiện Tại</span></div>
+                    <div class="kpi-grid">
+                        <div class="kpi-box">
+                            <div class="kpi-label">Vào (IN)</div>
+                            <div class="kpi-val c-green" id="c_in">0</div>
+                            <div class="step-btns admin-only">
+                                <button onclick="manualAdjust('in', -1)" title="Giảm 1">−</button>
+                                <button onclick="manualAdjust('in', 1)" title="Tăng 1">+</button>
+                            </div>
+                        </div>
+                        <div class="kpi-box">
+                            <div class="kpi-label">Ra (OUT)</div>
+                            <div class="kpi-val c-amber" id="c_out">0</div>
+                            <div class="step-btns admin-only">
+                                <button onclick="manualAdjust('out', -1)" title="Giảm 1">−</button>
+                                <button onclick="manualAdjust('out', 1)" title="Tăng 1">+</button>
+                            </div>
+                        </div>
+                        <div class="kpi-box">
+                            <div class="kpi-label">Trong Phòng</div>
+                            <div class="kpi-val c-blue" id="c_room">0</div>
+                        </div>
+                    </div>
+
+                    <div class="perf-grid admin-only grid-box">
+                        <div class="perf-box">
+                            <span>Tốc độ AI</span>
+                            <strong class="c-green" id="fps">0 FPS</strong>
+                        </div>
+                        <div class="perf-box">
+                            <span>Độ trễ E2E</span>
+                            <strong class="c-amber" id="e2e">0 ms</strong>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card admin-only block">
+                    <div class="card-header"><span>Cấu Hình & Điều Khiển Hệ Thống</span></div>
+                    <div class="control-group">
+                        <div>
+                            <div class="slider-header">
+                                <span>Vị trí vạch phân cách (Trục X)</span>
+                                <strong class="c-blue"><span id="line_val">320</span> px</strong>
+                            </div>
+                            <input type="range" id="line_slider" min="40" max="600" value="320"
+                                   oninput="previewLine(this.value)" onchange="commitLine(this.value)">
+                        </div>
+
+                        <div class="btn-grid">
+                            <button class="btn" style="grid-column: span 2;" onclick="toggleCamera()" id="btn_cam">
+                                Camera: --
+                            </button>
+                            <button class="btn" onclick="toggleRecord()" id="btn_rec">
+                                Ghi Hình: --
+                            </button>
+                            <button class="btn" onclick="toggleRecOverlay()" id="btn_rec_ovl">
+                                Khung AI Video: --
+                            </button>
+                            <button class="btn" onclick="toggleFlip()" id="btn_flip">Xoay Camera: --</button>
+                            <button class="btn" onclick="toggleDir()" id="btn_dir">Đảo Hướng Trong/Ngoài</button>
+                            <button class="btn" style="grid-column: span 2;" onclick="toggleSchedule()" id="btn_sched">
+                                Lịch nghỉ 18:00–06:00: --
+                            </button>
+                            <button class="btn danger" onclick="resetCounts()">Reset Toàn Bộ Số Đếm Về 0</button>
+                        </div>
+
+                        <div class="rec-row">
+                            <span>Cắt lưu đoạn video mỗi:</span>
+                            <select id="rec_mins" onchange="changeRecMins(this.value)">
+                                <option value="5">5 phút</option>
+                                <option value="10">10 phút</option>
+                                <option value="15">15 phút</option>
+                                <option value="30">30 phút</option>
+                                <option value="60">60 phút</option>
+                            </select>
+                        </div>
+
+                        <p class="note">
+                            • <b>18:00–06:00</b>: Tự tắt camera & dừng ghi hình.<br>
+                            • <b>00:00 sáng</b>: Chốt sổ log, reset đếm & nén ZIP (kèm mã SHA-256) toàn bộ video ngày cũ.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card admin-only block logs-section">
+            <div class="card-header">
+                <span>Dữ Liệu Lịch Sử & Nhật Ký Vận Hành</span>
+                <div class="log-toolbar">
+                    <input type="date" id="log_date" onchange="loadHistory()" />
+                    <button class="btn" onclick="refreshAllLogs()">🔄 Làm mới</button>
+                    <button class="btn active" onclick="exportTrafficCSV()">📥 Xuất Báo Cáo CSV</button>
+                </div>
+            </div>
+
+            <div class="summary-strip">
+                <div class="sum-pill"><div class="lbl">Tổng Vào Ngày</div><div class="val c-green" id="sum_in">--</div></div>
+                <div class="sum-pill"><div class="lbl">Tổng Ra Ngày</div><div class="val c-amber" id="sum_out">--</div></div>
+                <div class="sum-pill"><div class="lbl">Còn Trong Phòng</div><div class="val c-blue" id="sum_room">--</div></div>
+                <div class="sum-pill"><div class="lbl">Sự Cố Mất Mạng</div><div class="val" id="sum_disc">--</div></div>
+                <div class="sum-pill"><div class="lbl">Trạng Thái Chốt Sổ</div><div class="val" style="font-size:13px;" id="sum_arch">--</div></div>
+            </div>
+
+            <div class="tabs">
+                <button class="tab-btn active" id="tab_traffic" onclick="switchTab('traffic')">👥 Lịch sử Ra / Vào (SQLite)</button>
+                <button class="tab-btn" id="tab_audit" onclick="switchTab('audit')">🛠️ Nhật ký Thao tác Admin (SQLite)</button>
+                <button class="tab-btn" id="tab_archives" onclick="switchTab('archives')">📦 Kho Video ZIP (00:00)</button>
+                <button class="tab-btn" id="tab_sys" onclick="switchTab('sys')">🖥️ System & Network Log (system.log)</button>
+            </div>
+
+            <div id="pane_traffic" class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width:100px;">Thời gian</th>
+                            <th style="width:135px;">Sự kiện</th>
+                            <th>Mô tả</th>
+                            <th style="width:160px;">Bộ đếm (Vào/Ra/Phòng)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tbody_traffic"></tbody>
+                </table>
+            </div>
+
+            <div id="pane_audit" class="table-wrap" style="display:none;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width:100px;">Thời gian</th>
+                            <th style="width:120px;">Nguồn</th>
+                            <th>Hành động thực hiện</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tbody_audit"></tbody>
+                </table>
+            </div>
+
+            <div id="pane_archives" class="table-wrap" style="display:none;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Tên gói lưu trữ (Video + CSV)</th>
+                            <th style="width:130px;">Dung lượng</th>
+                            <th style="width:170px;">Thời điểm nén</th>
+                            <th style="width:130px;">Tải xuống</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tbody_archives"></tbody>
+                </table>
+            </div>
+
+            <div id="pane_sys" class="sys-console" style="display:none;">Đang tải system.log...</div>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="login_modal">
+        <div class="modal">
+            <h3>Đăng Nhập Quản Trị</h3>
+            <p>Nhập mật khẩu quản trị viên để mở khóa điều khiển, ghi hình, báo cáo SQLite và log hệ thống.</p>
+            <form onsubmit="submitLogin(event)">
+                <input type="password" id="admin_pwd" placeholder="Mật khẩu quản trị..." required />
+                <div class="err-msg" id="login_err">Mật khẩu không chính xác!</div>
+                <div class="modal-actions">
+                    <button type="button" class="btn" style="flex:1" onclick="closeModal()">Hủy</button>
+                    <button type="submit" class="btn active" style="flex:1">Đăng nhập</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        let isAdmin = false;
+        let currentCfg = {
+            flip_camera: true,
+            swap_direction: false,
+            line_x: 320,
+            auto_schedule: true,
+            record_enabled: true,
+            record_overlay: true,
+            record_segment_mins: 15
+        };
+        let isCamActive = true;
+        let sliderDragging = false;
+        let currentTab = 'traffic';
+
+        const todayLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0];
+        document.getElementById('log_date').value = todayLocal;
+
+        const ctx = document.getElementById('lossChart').getContext('2d');
+        const chart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: [],
+                datasets: [
+                    { label: 'FPS AI', data: [], backgroundColor: '#10b981', borderRadius: 3 },
+                    { label: 'Frame bỏ qua', data: [], backgroundColor: '#ef4444', borderRadius: 3 }
+                ]
+            },
+            options: {
+                animation: false,
+                plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 } } } },
+                scales: {
+                    x: { ticks: { color: '#64748b', maxTicksLimit: 10 }, grid: { display: false } },
+                    y: { beginAtZero: true, ticks: { color: '#64748b' }, grid: { color: '#1e293b' } }
+                }
+            }
+        });
+
+        function switchTab(tabName) {
+            currentTab = tabName;
+            ['traffic', 'audit', 'archives', 'sys'].forEach(t => {
+                document.getElementById('tab_' + t).classList.toggle('active', t === tabName);
+                document.getElementById('pane_' + t).style.display = (t === tabName) ? 'block' : 'none';
+            });
+            if (tabName === 'sys') loadSystemLog();
+            else if (tabName === 'archives') loadArchives();
+            else loadHistory();
+        }
+
+        function setAdminRole(adminState) {
+            const changed = (isAdmin !== adminState);
+            isAdmin = adminState;
+            document.body.classList.toggle('is-admin', isAdmin);
+            const btnAuth = document.getElementById('btn_auth');
+            const sub = document.getElementById('role_subtitle');
+            if (isAdmin) {
+                btnAuth.innerText = '🔓 Đăng xuất Admin';
+                btnAuth.classList.add('logged');
+                sub.innerText = 'Chế độ Quản trị viên • Toàn quyền điều khiển, ghi hình & tra cứu dữ liệu';
+                if (changed) refreshAllLogs();
+            } else {
+                btnAuth.innerText = '🔒 Quản trị viên';
+                btnAuth.classList.remove('logged');
+                sub.innerText = 'Chế độ xem công khai • Cập nhật thời gian thực';
+            }
+        }
+
+        function handleAuthClick() {
+            if (isAdmin) {
+                logoutAdmin();
+            } else {
+                document.getElementById('login_err').style.display = 'none';
+                document.getElementById('admin_pwd').value = '';
+                document.getElementById('login_modal').classList.add('open');
+                setTimeout(() => document.getElementById('admin_pwd').focus(), 50);
+            }
+        }
+
+        function closeModal() {
+            document.getElementById('login_modal').classList.remove('open');
+        }
+
+        async function submitLogin(e) {
+            e.preventDefault();
+            const pwd = document.getElementById('admin_pwd').value;
+            const res = await fetch('/api/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: pwd })
+            });
+            if (res.ok) {
+                closeModal();
+                setAdminRole(true);
+                refreshData();
+            } else {
+                document.getElementById('login_err').style.display = 'block';
+            }
+        }
+
+        async function adminPost(url, payload = null) {
+            const options = {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            };
+            if (payload !== null) {
+                options.headers['Content-Type'] = 'application/json';
+                options.body = JSON.stringify(payload);
+            }
+            const res = await fetch(url, options);
+            if (res.status === 401 || res.status === 403) {
+                setAdminRole(false);
+                return null;
+            }
+            return res;
+        }
+
+        async function logoutAdmin() {
+            await fetch('/api/logout', {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            setAdminRole(false);
+        }
+
+        async function postSettings(payload) {
+            const res = await adminPost('/api/settings', payload);
+            if (!res) return;
+            currentCfg = await res.json();
+            syncUI();
+            refreshAllLogs();
+        }
+
+        async function toggleCamera() {
+            const res = await adminPost('/api/camera_power', { turn_on: !isCamActive });
+            if (!res) return;
+            const d = await res.json();
+            isCamActive = d.camera_active;
+            syncUI();
+            refreshAllLogs();
+        }
+
+        async function manualAdjust(target, delta) {
+            const res = await adminPost('/api/manual_count', { target, delta });
+            if (!res) return;
+            const d = await res.json();
+            document.getElementById('c_in').innerText = d.in;
+            document.getElementById('c_out').innerText = d.out;
+            document.getElementById('c_room').innerText = d.room;
+            refreshAllLogs();
+        }
+
+        async function resetCounts() {
+            if (confirm('Bạn có chắc muốn đưa toàn bộ số đếm Vào/Ra/Trong phòng về 0?')) {
+                const res = await adminPost('/api/reset_counts');
+                if (res) refreshAllLogs();
+            }
+        }
+
+        function escapeHtml(str) {
+            return String(str).replace(/[&<>"']/g, m => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[m]));
+        }
+
+        async function loadHistory() {
+            if (!isAdmin) return;
+            const selectedDate = document.getElementById('log_date').value;
+            try {
+                const res = await fetch(`/api/history?date=${encodeURIComponent(selectedDate)}`);
+                if (res.status === 401) { setAdminRole(false); return; }
+                const data = await res.json();
+
+                if (data.summary) {
+                    document.getElementById('sum_in').innerText = data.summary.total_in;
+                    document.getElementById('sum_out').innerText = data.summary.total_out;
+                    document.getElementById('sum_room').innerText = data.summary.remaining_room;
+                    document.getElementById('sum_disc').innerText = data.summary.disconnect_count + ' lần';
+                    document.getElementById('sum_arch').innerText = data.summary.archived_at;
+                } else {
+                    document.getElementById('sum_in').innerText = '0';
+                    document.getElementById('sum_out').innerText = '0';
+                    document.getElementById('sum_room').innerText = '0';
+                    document.getElementById('sum_disc').innerText = '0 lần';
+                    document.getElementById('sum_arch').innerText = 'Không có dữ liệu';
+                }
+
+                const tbodyTraffic = document.getElementById('tbody_traffic');
+                const badgeMap = {
+                    'PERSON_IN': '<span class="tag tag-in">NGƯỜI VÀO</span>',
+                    'PERSON_OUT': '<span class="tag tag-out">NGƯỜI RA</span>',
+                    'MANUAL_ADJUST': '<span class="tag tag-adj">CHỈNH TAY</span>'
+                };
+                if (!data.traffic || data.traffic.length === 0) {
+                    tbodyTraffic.innerHTML = '<tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:20px;">Chưa có dữ liệu ra/vào trong ngày này.</td></tr>';
+                } else {
+                    tbodyTraffic.innerHTML = data.traffic.map(r => `
+                        <tr>
+                            <td style="font-variant-numeric:tabular-nums; color:var(--text-muted);">${r.log_time}</td>
+                            <td>${badgeMap[r.event_type] || r.event_type}</td>
+                            <td>${escapeHtml(r.detail)}</td>
+                            <td style="font-variant-numeric:tabular-nums;">
+                                <span class="c-green">${r.in_count}</span> /
+                                <span class="c-amber">${r.out_count}</span> /
+                                <span class="c-blue">${r.room_count}</span>
+                            </td>
+                        </tr>
+                    `).join('');
+                }
+
+                const tbodyAudit = document.getElementById('tbody_audit');
+                if (!data.audit || data.audit.length === 0) {
+                    tbodyAudit.innerHTML = '<tr><td colspan="3" style="text-align:center; color:var(--text-muted); padding:20px;">Chưa có nhật ký thao tác trong ngày này.</td></tr>';
+                } else {
+                    tbodyAudit.innerHTML = data.audit.map(r => `
+                        <tr>
+                            <td style="font-variant-numeric:tabular-nums; color:var(--text-muted);">${r.log_time}</td>
+                            <td><span class="tag tag-actor">${escapeHtml(r.actor)}</span></td>
+                            <td>${escapeHtml(r.action)}</td>
+                        </tr>
+                    `).join('');
+                }
+            } catch (e) {}
+        }
+
+        async function loadArchives() {
+            if (!isAdmin) return;
+            try {
+                const res = await fetch('/api/archives');
+                if (res.status === 401) { setAdminRole(false); return; }
+                const data = await res.json();
+                const tbody = document.getElementById('tbody_archives');
+                if (!data.archives || data.archives.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:20px;">Chưa có file ZIP nào (Hệ thống sẽ tự động nén vào 00:00 mỗi ngày).</td></tr>';
+                    return;
+                }
+                tbody.innerHTML = data.archives.map(a => `
+                    <tr>
+                        <td><strong>${escapeHtml(a.filename)}</strong></td>
+                        <td>${a.size_mb} MB</td>
+                        <td style="color:var(--text-muted);">${escapeHtml(a.created_at)}</td>
+                        <td><a class="btn active" style="padding:5px 10px; font-size:12px;" href="/api/archives/download/${encodeURIComponent(a.filename)}">⬇ Tải ZIP</a></td>
+                    </tr>
+                `).join('');
+            } catch (e) {}
+        }
+
+        async function loadSystemLog() {
+            if (!isAdmin) return;
+            try {
+                const res = await fetch('/api/system_log?lines=100');
+                if (res.status === 401) { setAdminRole(false); return; }
+                const data = await res.json();
+                const box = document.getElementById('pane_sys');
+                if (!data.lines || data.lines.length === 0) {
+                    box.innerText = 'File system.log hiện đang trống.';
+                    return;
+                }
+                box.innerHTML = data.lines.map(line => {
+                    const safe = escapeHtml(line);
+                    if (line.includes('[ERROR]')) return `<div class="log-err">${safe}</div>`;
+                    if (line.includes('[WARNING]')) return `<div class="log-warn">${safe}</div>`;
+                    return `<div>${safe}</div>`;
+                }).join('');
+                box.scrollTop = box.scrollHeight;
+            } catch (e) {}
+        }
+
+        function refreshAllLogs() {
+            loadHistory();
+            loadArchives();
+            loadSystemLog();
+        }
+
+        function exportTrafficCSV() {
+            const selectedDate = document.getElementById('log_date').value;
+            window.location.href = `/api/history/export?date=${encodeURIComponent(selectedDate)}`;
+        }
+
+        function syncUI() {
+            const dirText = currentCfg.swap_direction ? 'Trái: NGOÀI | Phải: TRONG' : 'Trái: TRONG | Phải: NGOÀI';
+            document.getElementById('dir_badge').innerText = dirText;
+
+            if (!isAdmin) return;
+
+            const btnCam = document.getElementById('btn_cam');
+            btnCam.innerText = isCamActive ? '🟢 Camera Đang BẬT (Bấm để Tắt)' : '🟡 Camera Đang TẮT (Bấm để Bật thủ công)';
+            btnCam.classList.toggle('active', isCamActive);
+            btnCam.classList.toggle('cam-off', !isCamActive);
+
+            const btnRec = document.getElementById('btn_rec');
+            const recOn = currentCfg.record_enabled !== false;
+            btnRec.innerText = recOn
+                ? (isCamActive ? '🔴 Ghi Hình: ĐANG QUAY' : '⏸️ Ghi Hình: CHỜ CAM')
+                : '⚪ Ghi Hình: ĐÃ TẮT';
+            btnRec.classList.toggle('active', recOn);
+            btnRec.classList.toggle('cam-off', !recOn);
+
+            const btnOvl = document.getElementById('btn_rec_ovl');
+            const ovlOn = currentCfg.record_overlay !== false;
+            btnOvl.innerText = ovlOn ? 'Khung AI Video: BẬT' : 'Khung AI Video: TẮT (Sạch)';
+            btnOvl.classList.toggle('active', ovlOn);
+
+            const selMins = document.getElementById('rec_mins');
+            if (currentCfg.record_segment_mins) {
+                selMins.value = String(currentCfg.record_segment_mins);
+            }
+
+            const btnFlip = document.getElementById('btn_flip');
+            btnFlip.innerText = currentCfg.flip_camera ? 'Xoay 180°: BẬT' : 'Xoay 180°: TẮT';
+            btnFlip.classList.toggle('active', currentCfg.flip_camera);
+
+            const btnSched = document.getElementById('btn_sched');
+            btnSched.innerText = currentCfg.auto_schedule
+                ? 'Lịch tự tắt 18:00–06:00: ĐANG BẬT'
+                : 'Lịch tự tắt 18:00–06:00: ĐÃ TẮT (Chạy 24/7)';
+            btnSched.classList.toggle('active', currentCfg.auto_schedule);
+
+            if (!sliderDragging) {
+                document.getElementById('line_slider').value = currentCfg.line_x;
+                document.getElementById('line_val').innerText = currentCfg.line_x;
+            }
+        }
+
+        function toggleRecord() { postSettings({ record_enabled: !(currentCfg.record_enabled !== false) }); }
+        function toggleRecOverlay() { postSettings({ record_overlay: !(currentCfg.record_overlay !== false) }); }
+        function changeRecMins(val) { postSettings({ record_segment_mins: parseInt(val) }); }
+        function toggleFlip() { postSettings({ flip_camera: !currentCfg.flip_camera }); }
+        function toggleDir() { postSettings({ swap_direction: !currentCfg.swap_direction }); }
+        function toggleSchedule() { postSettings({ auto_schedule: !currentCfg.auto_schedule }); }
+
+        function previewLine(val) {
+            sliderDragging = true;
+            document.getElementById('line_val').innerText = val;
+        }
+        function commitLine(val) {
+            sliderDragging = false;
+            postSettings({ line_x: parseInt(val) });
+        }
+
+        let lastLogPoll = 0;
+        async function refreshData() {
+            try {
+                const res = await fetch('/api/dashboard_data');
+                const d = await res.json();
+
+                if (d.is_admin !== isAdmin) {
+                    setAdminRole(d.is_admin);
+                }
+
+                document.getElementById('c_in').innerText = d.in;
+                document.getElementById('c_out').innerText = d.out;
+                document.getElementById('c_room').innerText = d.room;
+                document.getElementById('srv_time').innerText = d.server_time;
+
+                isCamActive = d.camera_active;
+                document.getElementById('dot_cam').classList.toggle('on', d.camera_active);
+                document.getElementById('txt_cam').innerText = d.camera_active ? 'Camera: Hoạt động' : 'Camera: Đang nghỉ';
+
+                currentCfg.swap_direction = d.swap_direction;
+
+                if (d.is_admin) {
+                    document.getElementById('fps').innerText = d.fps + ' FPS';
+                    document.getElementById('e2e').innerText = d.e2e_ms + ' ms';
+                    document.getElementById('dot_ws').classList.toggle('on', d.ws_connected);
+                    document.getElementById('txt_ws').innerText = d.ws_connected ? 'Cloud AI: Đã kết nối' : 'Cloud AI: Mất kết nối';
+
+                    currentCfg = d.config;
+                    chart.data.labels = d.history.map(h => h.time);
+                    chart.data.datasets[0].data = d.history.map(h => h.fps);
+                    chart.data.datasets[1].data = d.history.map(h => h.lost);
+                    chart.update();
+
+                    if (Date.now() - lastLogPoll > 5000) {
+                        lastLogPoll = Date.now();
+                        if (currentTab === 'sys') loadSystemLog();
+                        else if (currentTab === 'archives') loadArchives();
+                        else if (document.getElementById('log_date').value === todayLocal) loadHistory();
+                    }
+                }
+
+                syncUI();
+            } catch (e) {}
+        }
+        setInterval(refreshData, 500);
+        refreshData();
+    </script>
+</body>
+</html>

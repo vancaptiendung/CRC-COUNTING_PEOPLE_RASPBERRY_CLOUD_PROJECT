@@ -8,3 +8,11 @@ ai-env/*
 *.db-*
 logs/
 *.log*
+*.pyc
+refactor_project.sh
+pack_context.py
+project_context.txt
+recordings/
+archives/
+*.mp4
+*.zip
