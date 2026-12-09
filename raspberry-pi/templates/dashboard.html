@@ -292,8 +292,11 @@
                             <button class="btn" style="grid-column: span 2;" onclick="toggleCamera()" id="btn_cam">
                                 Camera: --
                             </button>
-                            <button class="btn" style="grid-column: span 2;" onclick="toggleRecord()" id="btn_rec">
-                                Ghi Hình Ngầm: --
+                            <button class="btn" onclick="toggleRecord()" id="btn_rec">
+                                Ghi Hình: --
+                            </button>
+                            <button class="btn" onclick="toggleRecOverlay()" id="btn_rec_ovl">
+                                Khung AI Video: --
                             </button>
                             <button class="btn" onclick="toggleFlip()" id="btn_flip">Xoay Camera: --</button>
                             <button class="btn" onclick="toggleDir()" id="btn_dir">Đảo Hướng Trong/Ngoài</button>
@@ -316,7 +319,7 @@
 
                         <p class="note">
                             • <b>18:00–06:00</b>: Tự tắt camera & dừng ghi hình.<br>
-                            • <b>00:00 sáng</b>: Chốt sổ log, reset đếm & nén ZIP toàn bộ video ngày cũ (lưu tối đa 7 ngày / 18GB).
+                            • <b>00:00 sáng</b>: Chốt sổ log, reset đếm & nén ZIP (kèm mã SHA-256) toàn bộ video ngày cũ.
                         </p>
                     </div>
                 </div>
@@ -416,6 +419,7 @@
             line_x: 320,
             auto_schedule: true,
             record_enabled: true,
+            record_overlay: true,
             record_segment_mins: 15
         };
         let isCamActive = true;
@@ -699,10 +703,15 @@
             const btnRec = document.getElementById('btn_rec');
             const recOn = currentCfg.record_enabled !== false;
             btnRec.innerText = recOn
-                ? (isCamActive ? '🔴 Ghi Hình Ngầm: ĐANG QUAY (Bấm để Tắt)' : '⏸️ Ghi Hình Ngầm: BẬT (Chờ Camera)')
-                : '⚪ Ghi Hình Ngầm: ĐÃ TẮT (Bấm để Bật)';
+                ? (isCamActive ? '🔴 Ghi Hình: ĐANG QUAY' : '⏸️ Ghi Hình: CHỜ CAM')
+                : '⚪ Ghi Hình: ĐÃ TẮT';
             btnRec.classList.toggle('active', recOn);
             btnRec.classList.toggle('cam-off', !recOn);
+
+            const btnOvl = document.getElementById('btn_rec_ovl');
+            const ovlOn = currentCfg.record_overlay !== false;
+            btnOvl.innerText = ovlOn ? 'Khung AI Video: BẬT' : 'Khung AI Video: TẮT (Sạch)';
+            btnOvl.classList.toggle('active', ovlOn);
 
             const selMins = document.getElementById('rec_mins');
             if (currentCfg.record_segment_mins) {
@@ -726,6 +735,7 @@
         }
 
         function toggleRecord() { postSettings({ record_enabled: !(currentCfg.record_enabled !== false) }); }
+        function toggleRecOverlay() { postSettings({ record_overlay: !(currentCfg.record_overlay !== false) }); }
         function changeRecMins(val) { postSettings({ record_segment_mins: parseInt(val) }); }
         function toggleFlip() { postSettings({ flip_camera: !currentCfg.flip_camera }); }
         function toggleDir() { postSettings({ swap_direction: !currentCfg.swap_direction }); }

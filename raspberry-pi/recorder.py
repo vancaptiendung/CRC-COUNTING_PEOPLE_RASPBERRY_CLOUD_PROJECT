@@ -1,6 +1,7 @@
 import os
 import time
 import shutil
+import hashlib
 import zipfile
 import datetime
 import threading
@@ -22,7 +23,45 @@ class VideoRecorderManager:
         self._current_date = ""
         self._last_write_ts = 0.0
         self.target_fps = 10.0
-        self.segment_max_time = 60 # minus
+
+    def should_capture(self) -> bool:
+        """Kiểm tra nhanh xem đã đến nhịp ghi frame tiếp theo chưa (tránh copy ảnh thừa)."""
+        cfg = state.get_config()
+        if not cfg.get("record_enabled", True):
+            self.stop_recording()
+            return False
+        now = time.time()
+        if now - self._last_write_ts < (1.0 / self.target_fps):
+            return False
+        self._last_write_ts = now
+        return True
+
+    @staticmethod
+    def _stamp_security_osd(frame) -> None:
+        """Vẽ thanh watermark ngày giờ & chỉ số AI trực tiếp lên khung hình lưu trữ."""
+        now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        left_text = f"{now_str} | LAB-CAM-01"
+
+        with state.stats_lock:
+            fps = state.stats_history[-1]["fps"] if state.stats_history else 0
+            e2e = int(state.latest_e2e_ms)
+            ws_ok = state.ws_connected
+
+        if ws_ok:
+            right_text = f"AI: OK ({fps}fps | {e2e}ms)"
+            right_color = (52, 211, 153)  # Xanh lá
+        else:
+            right_text = "AI: OFFLINE"
+            right_color = (96, 165, 250)  # Đỏ cam (BGR)
+
+        # Thanh nền tối trên cùng
+        cv2.rectangle(frame, (0, 0), (DISPLAY_W, 24), (10, 14, 23), -1)
+        cv2.putText(frame, left_text, (8, 16),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.46, (241, 245, 249), 1, cv2.LINE_AA)
+
+        (tw, _), _ = cv2.getTextSize(right_text, cv2.FONT_HERSHEY_SIMPLEX, 0.46, 1)
+        cv2.putText(frame, right_text, (DISPLAY_W - tw - 8, 16),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.46, right_color, 1, cv2.LINE_AA)
 
     def _open_new_segment(self) -> None:
         now = datetime.datetime.now()
@@ -78,12 +117,11 @@ class VideoRecorderManager:
             self.stop_recording()
             return
 
-        now = time.time()
-        if now - self._last_write_ts < (1.0 / self.target_fps):
-            return
-        self._last_write_ts = now
+        rec_frame = frame.copy()
+        self._stamp_security_osd(rec_frame)
 
-        segment_seconds = max(1, int(cfg.get("record_segment_mins", self.segment_max_time))) * 60
+        now = time.time()
+        segment_seconds = max(1, int(cfg.get("record_segment_mins", 15))) * 60
         today_str = datetime.datetime.now().strftime("%Y-%m-%d")
 
         with self._lock:
@@ -101,9 +139,9 @@ class VideoRecorderManager:
 
             try:
                 if self._process is not None and self._process.stdin:
-                    self._process.stdin.write(frame.tobytes())
+                    self._process.stdin.write(rec_frame.tobytes())
                 elif self._cv_writer is not None:
-                    self._cv_writer.write(frame)
+                    self._cv_writer.write(rec_frame)
             except Exception as e:
                 sys_logger.error(f"[REC] Lỗi ghi frame: {e}")
                 self._close_current_segment()
@@ -113,6 +151,14 @@ class VideoRecorderManager:
             if self._process is not None or self._cv_writer is not None:
                 self._close_current_segment()
                 sys_logger.info("[REC] Đã dừng ghi hình và lưu đoạn video.")
+
+    @staticmethod
+    def _compute_sha256(filepath: str) -> str:
+        h = hashlib.sha256()
+        with open(filepath, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
 
     def archive_and_cleanup(self, target_date: str) -> None:
         with self._lock:
@@ -136,8 +182,16 @@ class VideoRecorderManager:
 
             shutil.rmtree(day_dir, ignore_errors=True)
             size_mb = round(os.path.getsize(zip_path) / (1024 * 1024), 1)
-            sys_logger.info(f"[ARCHIVE] Đã nén dữ liệu ngày {target_date} -> {os.path.basename(zip_path)} ({size_mb} MB)")
-            db.log_audit("SYSTEM", f"Đóng gói ZIP ngày {target_date} ({size_mb} MB)")
+            sha256_hash = self._compute_sha256(zip_path)
+
+            sys_logger.info(
+                f"[ARCHIVE] Đã nén dữ liệu ngày {target_date} -> {os.path.basename(zip_path)} "
+                f"({size_mb} MB, SHA256={sha256_hash[:16]}...)"
+            )
+            db.log_audit(
+                "SYSTEM",
+                f"Đóng gói ZIP ngày {target_date} ({size_mb} MB) | SHA256: {sha256_hash}"
+            )
         except Exception as e:
             sys_logger.error(f"[ARCHIVE] Lỗi nén ZIP ngày {target_date}: {e}")
 

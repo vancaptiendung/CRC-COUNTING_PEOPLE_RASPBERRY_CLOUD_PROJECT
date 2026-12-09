@@ -161,7 +161,7 @@ class CameraManager:
                     daemon=True
                 ).start()
 
-            # Lịch bật/tắt phần cứng camera 18:00 - 06:00 (không reset bộ đếm lúc 18:00)
+            # Lịch bật/tắt phần cứng camera 18:00 - 06:00
             cfg = state.get_config()
             current_sleep = self.is_sleep_hours()
             if self.manual_override_period is not None and self.manual_override_period != current_sleep:
@@ -206,10 +206,14 @@ class CameraManager:
                         pass
                 self.upload_queue.put(packet)
 
+                need_rec = recorder.should_capture()
+                use_overlay = cfg.get("record_overlay", True)
+                clean_frame = frame.copy() if (need_rec and not use_overlay) else None
+
                 self._draw_overlay(frame, cfg["line_x"], cfg["swap_direction"])
 
-                # Ghi hình ngầm (chỉ lưu khi camera đang bật & record_enabled = True)
-                recorder.write_frame(frame)
+                if need_rec:
+                    recorder.write_frame(frame if use_overlay else clean_frame)
 
                 _, buffer = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 72])
                 with self._frame_lock:

@@ -24,6 +24,7 @@ class SettingsUpdate(BaseModel):
     line_x: int | None = None
     auto_schedule: bool | None = None
     record_enabled: bool | None = None
+    record_overlay: bool | None = None
     record_segment_mins: int | None = None
 
 class CameraPowerUpdate(BaseModel):
@@ -95,6 +96,9 @@ async def update_settings(data: SettingsUpdate):
             if not data.record_enabled:
                 stop_rec_now = True
             changes.append(f"Ghi hình ngầm -> {'BẬT' if data.record_enabled else 'TẮT'}")
+        if data.record_overlay is not None and data.record_overlay != state.config["record_overlay"]:
+            state.config["record_overlay"] = data.record_overlay
+            changes.append(f"Ghi kèm khung AI -> {'BẬT' if data.record_overlay else 'TẮT (Video sạch)'}")
         if data.record_segment_mins is not None:
             mins = max(1, min(120, int(data.record_segment_mins)))
             if mins != state.config["record_segment_mins"]:

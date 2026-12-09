@@ -17,6 +17,7 @@ class RuntimeState:
             "line_x": saved["line_x"],
             "auto_schedule": saved["auto_schedule"],
             "record_enabled": saved["record_enabled"],
+            "record_overlay": saved["record_overlay"],
             "record_segment_mins": saved["record_segment_mins"],
         }
         self.init_counts = (saved["total_in"], saved["total_out"], saved["in_room"])
@@ -35,6 +36,7 @@ class RuntimeState:
             "line_x": DISPLAY_W // 2,
             "auto_schedule": True,
             "record_enabled": True,
+            "record_overlay": True,
             "record_segment_mins": 15,
             "total_in": 0,
             "total_out": 0,
