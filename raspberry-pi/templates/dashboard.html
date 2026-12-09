@@ -106,7 +106,7 @@
         .btn {
             padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
             background: var(--bg-elevated); color: var(--text-main); font-size: 13px; font-weight: 600;
-            cursor: pointer; transition: 0.15s; text-align: center;
+            cursor: pointer; transition: 0.15s; text-align: center; text-decoration: none; display: inline-block;
         }
         .btn:hover { background: #26334d; }
         .btn.active { border-color: var(--accent-green); color: var(--accent-green); background: rgba(16, 185, 129, 0.1); }
@@ -116,10 +116,20 @@
             border-color: rgba(239, 68, 68, 0.4); color: #fca5a5;
         }
         .btn.danger:hover { background: rgba(239, 68, 68, 0.22); }
+
+        .rec-row {
+            display: flex; align-items: center; justify-content: space-between; gap: 8px;
+            background: var(--bg-elevated); border: 1px solid var(--border);
+            border-radius: 8px; padding: 8px 12px; font-size: 13px;
+        }
+        .rec-row select {
+            background: var(--bg-body); border: 1px solid var(--border);
+            color: var(--text-main); padding: 5px 8px; border-radius: 6px; font-size: 13px;
+        }
         .note { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
 
         .logs-section { margin-top: 20px; }
-        .tabs { display: flex; gap: 8px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+        .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
         .tab-btn {
             padding: 7px 14px; border-radius: 8px; border: 1px solid transparent;
             background: transparent; color: var(--text-muted); font-size: 13px; font-weight: 600; cursor: pointer;
@@ -282,6 +292,9 @@
                             <button class="btn" style="grid-column: span 2;" onclick="toggleCamera()" id="btn_cam">
                                 Camera: --
                             </button>
+                            <button class="btn" style="grid-column: span 2;" onclick="toggleRecord()" id="btn_rec">
+                                Ghi Hình Ngầm: --
+                            </button>
                             <button class="btn" onclick="toggleFlip()" id="btn_flip">Xoay Camera: --</button>
                             <button class="btn" onclick="toggleDir()" id="btn_dir">Đảo Hướng Trong/Ngoài</button>
                             <button class="btn" style="grid-column: span 2;" onclick="toggleSchedule()" id="btn_sched">
@@ -289,8 +302,21 @@
                             </button>
                             <button class="btn danger" onclick="resetCounts()">Reset Toàn Bộ Số Đếm Về 0</button>
                         </div>
+
+                        <div class="rec-row">
+                            <span>Cắt lưu đoạn video mỗi:</span>
+                            <select id="rec_mins" onchange="changeRecMins(this.value)">
+                                <option value="5">5 phút</option>
+                                <option value="10">10 phút</option>
+                                <option value="15">15 phút</option>
+                                <option value="30">30 phút</option>
+                                <option value="60">60 phút</option>
+                            </select>
+                        </div>
+
                         <p class="note">
-                            • Khung <b>18:00–06:00</b>: Tự tắt camera, lưu chốt sổ vào SQLite & reset số đếm.
+                            • <b>18:00–06:00</b>: Tự tắt camera & dừng ghi hình.<br>
+                            • <b>00:00 sáng</b>: Chốt sổ log, reset đếm & nén ZIP toàn bộ video ngày cũ (lưu tối đa 7 ngày / 18GB).
                         </p>
                     </div>
                 </div>
@@ -318,6 +344,7 @@
             <div class="tabs">
                 <button class="tab-btn active" id="tab_traffic" onclick="switchTab('traffic')">👥 Lịch sử Ra / Vào (SQLite)</button>
                 <button class="tab-btn" id="tab_audit" onclick="switchTab('audit')">🛠️ Nhật ký Thao tác Admin (SQLite)</button>
+                <button class="tab-btn" id="tab_archives" onclick="switchTab('archives')">📦 Kho Video ZIP (00:00)</button>
                 <button class="tab-btn" id="tab_sys" onclick="switchTab('sys')">🖥️ System & Network Log (system.log)</button>
             </div>
 
@@ -348,6 +375,20 @@
                 </table>
             </div>
 
+            <div id="pane_archives" class="table-wrap" style="display:none;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Tên gói lưu trữ (Video + CSV)</th>
+                            <th style="width:130px;">Dung lượng</th>
+                            <th style="width:170px;">Thời điểm nén</th>
+                            <th style="width:130px;">Tải xuống</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tbody_archives"></tbody>
+                </table>
+            </div>
+
             <div id="pane_sys" class="sys-console" style="display:none;">Đang tải system.log...</div>
         </div>
     </div>
@@ -355,7 +396,7 @@
     <div class="modal-backdrop" id="login_modal">
         <div class="modal">
             <h3>Đăng Nhập Quản Trị</h3>
-            <p>Nhập mật khẩu quản trị viên để mở khóa điều khiển, báo cáo SQLite và log hệ thống.</p>
+            <p>Nhập mật khẩu quản trị viên để mở khóa điều khiển, ghi hình, báo cáo SQLite và log hệ thống.</p>
             <form onsubmit="submitLogin(event)">
                 <input type="password" id="admin_pwd" placeholder="Mật khẩu quản trị..." required />
                 <div class="err-msg" id="login_err">Mật khẩu không chính xác!</div>
@@ -369,7 +410,14 @@
 
     <script>
         let isAdmin = false;
-        let currentCfg = { flip_camera: true, swap_direction: false, line_x: 320, auto_schedule: true };
+        let currentCfg = {
+            flip_camera: true,
+            swap_direction: false,
+            line_x: 320,
+            auto_schedule: true,
+            record_enabled: true,
+            record_segment_mins: 15
+        };
         let isCamActive = true;
         let sliderDragging = false;
         let currentTab = 'traffic';
@@ -399,11 +447,12 @@
 
         function switchTab(tabName) {
             currentTab = tabName;
-            ['traffic', 'audit', 'sys'].forEach(t => {
+            ['traffic', 'audit', 'archives', 'sys'].forEach(t => {
                 document.getElementById('tab_' + t).classList.toggle('active', t === tabName);
                 document.getElementById('pane_' + t).style.display = (t === tabName) ? 'block' : 'none';
             });
             if (tabName === 'sys') loadSystemLog();
+            else if (tabName === 'archives') loadArchives();
             else loadHistory();
         }
 
@@ -416,7 +465,7 @@
             if (isAdmin) {
                 btnAuth.innerText = '🔓 Đăng xuất Admin';
                 btnAuth.classList.add('logged');
-                sub.innerText = 'Chế độ Quản trị viên • Toàn quyền điều khiển & tra cứu dữ liệu';
+                sub.innerText = 'Chế độ Quản trị viên • Toàn quyền điều khiển, ghi hình & tra cứu dữ liệu';
                 if (changed) refreshAllLogs();
             } else {
                 btnAuth.innerText = '🔒 Quản trị viên';
@@ -582,6 +631,28 @@
             } catch (e) {}
         }
 
+        async function loadArchives() {
+            if (!isAdmin) return;
+            try {
+                const res = await fetch('/api/archives');
+                if (res.status === 401) { setAdminRole(false); return; }
+                const data = await res.json();
+                const tbody = document.getElementById('tbody_archives');
+                if (!data.archives || data.archives.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:20px;">Chưa có file ZIP nào (Hệ thống sẽ tự động nén vào 00:00 mỗi ngày).</td></tr>';
+                    return;
+                }
+                tbody.innerHTML = data.archives.map(a => `
+                    <tr>
+                        <td><strong>${escapeHtml(a.filename)}</strong></td>
+                        <td>${a.size_mb} MB</td>
+                        <td style="color:var(--text-muted);">${escapeHtml(a.created_at)}</td>
+                        <td><a class="btn active" style="padding:5px 10px; font-size:12px;" href="/api/archives/download/${encodeURIComponent(a.filename)}">⬇ Tải ZIP</a></td>
+                    </tr>
+                `).join('');
+            } catch (e) {}
+        }
+
         async function loadSystemLog() {
             if (!isAdmin) return;
             try {
@@ -605,6 +676,7 @@
 
         function refreshAllLogs() {
             loadHistory();
+            loadArchives();
             loadSystemLog();
         }
 
@@ -624,6 +696,19 @@
             btnCam.classList.toggle('active', isCamActive);
             btnCam.classList.toggle('cam-off', !isCamActive);
 
+            const btnRec = document.getElementById('btn_rec');
+            const recOn = currentCfg.record_enabled !== false;
+            btnRec.innerText = recOn
+                ? (isCamActive ? '🔴 Ghi Hình Ngầm: ĐANG QUAY (Bấm để Tắt)' : '⏸️ Ghi Hình Ngầm: BẬT (Chờ Camera)')
+                : '⚪ Ghi Hình Ngầm: ĐÃ TẮT (Bấm để Bật)';
+            btnRec.classList.toggle('active', recOn);
+            btnRec.classList.toggle('cam-off', !recOn);
+
+            const selMins = document.getElementById('rec_mins');
+            if (currentCfg.record_segment_mins) {
+                selMins.value = String(currentCfg.record_segment_mins);
+            }
+
             const btnFlip = document.getElementById('btn_flip');
             btnFlip.innerText = currentCfg.flip_camera ? 'Xoay 180°: BẬT' : 'Xoay 180°: TẮT';
             btnFlip.classList.toggle('active', currentCfg.flip_camera);
@@ -640,6 +725,8 @@
             }
         }
 
+        function toggleRecord() { postSettings({ record_enabled: !(currentCfg.record_enabled !== false) }); }
+        function changeRecMins(val) { postSettings({ record_segment_mins: parseInt(val) }); }
         function toggleFlip() { postSettings({ flip_camera: !currentCfg.flip_camera }); }
         function toggleDir() { postSettings({ swap_direction: !currentCfg.swap_direction }); }
         function toggleSchedule() { postSettings({ auto_schedule: !currentCfg.auto_schedule }); }
@@ -689,6 +776,7 @@
                     if (Date.now() - lastLogPoll > 5000) {
                         lastLogPoll = Date.now();
                         if (currentTab === 'sys') loadSystemLog();
+                        else if (currentTab === 'archives') loadArchives();
                         else if (document.getElementById('log_date').value === todayLocal) loadHistory();
                     }
                 }

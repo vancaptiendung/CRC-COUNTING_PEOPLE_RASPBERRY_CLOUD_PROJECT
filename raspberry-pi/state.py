@@ -4,7 +4,6 @@ import threading
 from collections import deque
 from config import DISPLAY_W, STATE_FILE, sys_logger
 
-
 class RuntimeState:
     def __init__(self):
         self.stop_event = threading.Event()
@@ -17,6 +16,8 @@ class RuntimeState:
             "swap_direction": saved["swap_direction"],
             "line_x": saved["line_x"],
             "auto_schedule": saved["auto_schedule"],
+            "record_enabled": saved["record_enabled"],
+            "record_segment_mins": saved["record_segment_mins"],
         }
         self.init_counts = (saved["total_in"], saved["total_out"], saved["in_room"])
 
@@ -33,6 +34,8 @@ class RuntimeState:
             "swap_direction": False,
             "line_x": DISPLAY_W // 2,
             "auto_schedule": True,
+            "record_enabled": True,
+            "record_segment_mins": 15,
             "total_in": 0,
             "total_out": 0,
             "in_room": 0
@@ -73,6 +76,5 @@ class RuntimeState:
         with self.stats_lock:
             self.processed_fps += 1
             self.latest_e2e_ms = e2e_ms
-
 
 state = RuntimeState()

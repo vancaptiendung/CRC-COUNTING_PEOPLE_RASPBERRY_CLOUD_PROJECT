@@ -10,7 +10,7 @@ from config import DISPLAY_W, DISPLAY_H, SEND_W, SEND_H, sys_logger
 from state import state
 from tracker import counter
 from database import db
-
+from recorder import recorder
 
 class CameraManager:
     def __init__(self):
@@ -24,6 +24,7 @@ class CameraManager:
         self.active = False
         self.manual_override_period = None
         self._cam_lock = threading.Lock()
+        self._last_tracked_date = datetime.datetime.now().strftime("%Y-%m-%d")
 
         self.standby_bytes = self._build_standby_frame()
         self.latest_frame = self.standby_bytes
@@ -35,7 +36,6 @@ class CameraManager:
 
         self.upload_queue = queue.Queue(maxsize=1)
         self._frame_id = 0
-        self._last_drop_log_ts = 0.0
 
     @staticmethod
     def is_sleep_hours() -> bool:
@@ -75,6 +75,7 @@ class CameraManager:
                 except Exception as e:
                     sys_logger.error(f"Lỗi phần cứng khi bật camera: {e}")
             elif not turn_on and self.active:
+                recorder.stop_recording()
                 try:
                     self.picam2.stop()
                 except Exception as e:
@@ -92,8 +93,9 @@ class CameraManager:
                 if reset_on_off:
                     c_in, c_out, c_room = counter.get_counts()
                     db.archive_day(c_in, c_out, c_room)
-                    counter.reset_counts(actor=actor, reason="Chốt sổ & reset bộ đếm về 0 khi tắt camera")
+                    counter.reset_counts(actor=actor, reason="Chốt sổ & reset bộ đếm về 0")
             elif not turn_on and not self.active:
+                recorder.stop_recording()
                 with self._frame_lock:
                     self.latest_frame = self.standby_bytes
                 self.new_frame_event.set()
@@ -101,13 +103,13 @@ class CameraManager:
                     c_in, c_out, c_room = counter.get_counts()
                     if c_in > 0 or c_out > 0 or c_room > 0:
                         db.archive_day(c_in, c_out, c_room)
-                        counter.reset_counts(actor=actor, reason="Chốt sổ & reset dữ liệu tồn khi khởi động trong giờ nghỉ")
+                        counter.reset_counts(actor=actor, reason="Chốt sổ & reset dữ liệu tồn")
 
     def start_workers(self) -> None:
         cfg = state.get_config()
         if cfg["auto_schedule"] and self.is_sleep_hours():
             sys_logger.info("Dịch vụ khởi động trong khung giờ nghỉ (18:00–06:00).")
-            self.set_power(False, reset_on_off=True, actor="SYSTEM", reason="Khởi động trong giờ nghỉ -> Giữ camera tắt")
+            self.set_power(False, reset_on_off=False, actor="SYSTEM", reason="Khởi động trong giờ nghỉ -> Giữ camera tắt")
         else:
             self.set_power(True, actor="SYSTEM", reason="Dịch vụ khởi động & bật camera")
 
@@ -116,6 +118,7 @@ class CameraManager:
 
     def stop(self) -> None:
         self.new_frame_event.set()
+        recorder.stop_recording()
         try:
             self.upload_queue.put_nowait(None)
         except Exception:
@@ -140,12 +143,25 @@ class CameraManager:
                 state.lost_frames_in_sec = 0
                 state.processed_fps = 0
 
-            if self.active and state.ws_connected and cur_lost >= 8:
-                now_ts = time.time()
-                if now_ts - self._last_drop_log_ts >= 30:
-                    self._last_drop_log_ts = now_ts
-                    sys_logger.warning(f"Nghẽn băng thông Tailscale: bỏ qua {cur_lost} frame/s (FPS AI={cur_fps})")
+            # Chốt sổ log, reset bộ đếm và nén ZIP vào 00:00 sáng
+            today_str = datetime.datetime.now().strftime("%Y-%m-%d")
+            if today_str != self._last_tracked_date:
+                yesterday_str = self._last_tracked_date
+                self._last_tracked_date = today_str
 
+                c_in, c_out, c_room = counter.get_counts()
+                db.archive_day(c_in, c_out, c_room, target_date=yesterday_str)
+                counter.reset_counts(
+                    actor="SCHEDULE",
+                    reason=f"Chốt sổ & reset bộ đếm lúc 00:00 (ngày {yesterday_str})"
+                )
+                threading.Thread(
+                    target=recorder.archive_and_cleanup,
+                    args=(yesterday_str,),
+                    daemon=True
+                ).start()
+
+            # Lịch bật/tắt phần cứng camera 18:00 - 06:00 (không reset bộ đếm lúc 18:00)
             cfg = state.get_config()
             current_sleep = self.is_sleep_hours()
             if self.manual_override_period is not None and self.manual_override_period != current_sleep:
@@ -153,7 +169,7 @@ class CameraManager:
 
             if cfg["auto_schedule"] and self.manual_override_period is None:
                 if current_sleep and self.active:
-                    self.set_power(False, reset_on_off=True, actor="SCHEDULE", reason="Tự động tắt camera theo lịch 18:00")
+                    self.set_power(False, reset_on_off=False, actor="SCHEDULE", reason="Tự động tắt camera theo lịch 18:00")
                 elif not current_sleep and not self.active:
                     self.set_power(True, actor="SCHEDULE", reason="Tự động bật camera theo lịch 06:00")
 
@@ -162,6 +178,7 @@ class CameraManager:
     def _capture_loop(self) -> None:
         while not state.stop_event.is_set():
             if not self.active:
+                recorder.stop_recording()
                 state.stop_event.wait(0.5)
                 continue
 
@@ -190,6 +207,9 @@ class CameraManager:
                 self.upload_queue.put(packet)
 
                 self._draw_overlay(frame, cfg["line_x"], cfg["swap_direction"])
+
+                # Ghi hình ngầm (chỉ lưu khi camera đang bật & record_enabled = True)
+                recorder.write_frame(frame)
 
                 _, buffer = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 72])
                 with self._frame_lock:
@@ -234,6 +254,5 @@ class CameraManager:
             if frame_bytes:
                 yield (b'--frame\r\n'
                        b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
-
 
 camera_manager = CameraManager()

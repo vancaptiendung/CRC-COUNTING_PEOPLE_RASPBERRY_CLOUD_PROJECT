@@ -29,7 +29,15 @@ LOG_DIR = os.path.join(BASE_DIR, "logs")
 SYSTEM_LOG_FILE = os.path.join(LOG_DIR, "system.log")
 TEMPLATE_FILE = os.path.join(BASE_DIR, "templates", "dashboard.html")
 
+RECORD_DIR = os.path.join(BASE_DIR, "recordings")
+ARCHIVE_DIR = os.path.join(BASE_DIR, "archives")
+MAX_ARCHIVE_DAYS = 7
+MAX_STORAGE_GB = 18.0
+
 os.makedirs(LOG_DIR, exist_ok=True)
+os.makedirs(RECORD_DIR, exist_ok=True)
+os.makedirs(ARCHIVE_DIR, exist_ok=True)
+
 sys_logger = logging.getLogger("EdgeCounter")
 sys_logger.setLevel(logging.INFO)
 sys_logger.propagate = False
