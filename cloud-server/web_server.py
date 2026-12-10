@@ -1,13 +1,45 @@
+import os
+import hmac
+import time
+import struct
+import asyncio
+import logging
+import threading
+from logging.handlers import RotatingFileHandler
+from contextlib import asynccontextmanager
+
+import cv2
+import numpy as np
+import psutil
+from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, StreamingResponse
-from contextlib import asynccontextmanager
 from ultralytics import YOLO
-import numpy as np
-import cv2
-import threading
-import asyncio
-import struct
-import time
+
+load_dotenv()
+WS_TOKEN = os.getenv("WS_TOKEN", "")
+
+# --- CẤU HÌNH LOG CHẨN ĐOÁN TRÊN CLOUD ---
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+LOG_DIR = os.path.join(BASE_DIR, "logs")
+os.makedirs(LOG_DIR, exist_ok=True)
+
+cloud_logger = logging.getLogger("CloudAI")
+cloud_logger.setLevel(logging.INFO)
+cloud_logger.propagate = False
+if not cloud_logger.handlers:
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", "%Y-%m-%d %H:%M:%S")
+    fh = RotatingFileHandler(
+        os.path.join(LOG_DIR, "cloud_ws.log"),
+        maxBytes=5 * 1024 * 1024,
+        backupCount=3,
+        encoding="utf-8"
+    )
+    fh.setFormatter(fmt)
+    sh = logging.StreamHandler()
+    sh.setFormatter(fmt)
+    cloud_logger.addHandler(fh)
+    cloud_logger.addHandler(sh)
 
 stop_event = threading.Event()
 latest_server_frame = None
@@ -17,7 +49,9 @@ active_viewers = 0
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    cloud_logger.info("[SERVER] Khởi động Cloud AI Inference Server...")
     yield
+    cloud_logger.info("[SERVER] Đang dừng Cloud AI Inference Server...")
     stop_event.set()
     new_frame_event.set()
 
@@ -110,42 +144,89 @@ def run_yolo_sync(frame_id: int, contents: bytes, draw_preview: bool):
         "objects": detected_objects
     }
 
-from dotenv import load_dotenv
-load_dotenv()
-import os, hmac
-
-WS_TOKEN = os.getenv("WS_TOKEN", "")
-
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    client_ip = websocket.client.host if websocket.client else "unknown"
     auth_header = websocket.headers.get("authorization", "")
     expected = f"Bearer {WS_TOKEN}"
     if WS_TOKEN and not hmac.compare_digest(auth_header, expected):
+        cloud_logger.warning(f"[WS] Từ chối kết nối sai Token từ {client_ip}")
         await websocket.close(code=1008)  # Policy Violation
         return
 
     await websocket.accept()
+    cloud_logger.info(f"[WS] Raspberry Pi kết nối thành công từ {client_ip}")
     loop = asyncio.get_running_loop()
+
+    last_rx_ts = time.perf_counter()
+    last_frame_id = 0
+    max_yolo_ms = 0.0
+
+    # Watchdog theo dõi xem luồng nhận từ Pi có bị "đứng hình" quá 8s không
+    async def watchdog_task():
+        while not stop_event.is_set():
+            await asyncio.sleep(5.0)
+            idle_sec = time.perf_counter() - last_rx_ts
+            if idle_sec > 8.0:
+                cpu = psutil.cpu_percent()
+                ram = psutil.virtual_memory().percent
+                cloud_logger.warning(
+                    f"[WATCHDOG] Không nhận được gói nào từ Pi suốt {idle_sec:.1f}s! "
+                    f"(Last Frame #{last_frame_id} | Cloud CPU: {cpu}% | RAM: {ram}%)"
+                )
+
+    wd = asyncio.create_task(watchdog_task())
+
     try:
         while not stop_event.is_set():
             data = await websocket.receive_bytes()
+            now = time.perf_counter()
+            gap_ms = (now - last_rx_ts) * 1000
+            last_rx_ts = now
+
+            if gap_ms > 3000:
+                cloud_logger.warning(
+                    f"[NET-LAG] Khoảng trống giữa 2 gói lên tới {gap_ms:.0f} ms tại Frame #{last_frame_id}"
+                )
+
             if len(data) < 12:
                 continue
 
             frame_id, t_capture = struct.unpack("!Id", data[:12])
+            last_frame_id = frame_id
             jpg_bytes = data[12:]
 
+            t_exec_wait = time.perf_counter()
             result = await loop.run_in_executor(
                 None, run_yolo_sync, frame_id, jpg_bytes, active_viewers > 0
             )
+            exec_total_ms = (time.perf_counter() - t_exec_wait) * 1000
+            if exec_total_ms > max_yolo_ms:
+                max_yolo_ms = exec_total_ms
+
+            if exec_total_ms > 1000:
+                cloud_logger.warning(
+                    f"[CPU-SPIKE] Frame #{frame_id} xử lý mất {exec_total_ms:.0f} ms "
+                    f"(CPU: {psutil.cpu_percent()}%)"
+                )
+
             if result is not None:
                 result["t_capture"] = t_capture
+                result["cloud_ts"] = time.time()
                 await websocket.send_json(result)
-    except WebSocketDisconnect:
-        print("Raspberry Pi đã ngắt kết nối WebSocket.")
+
+    except WebSocketDisconnect as e:
+        cloud_logger.error(
+            f"[WS-CLOSE] Raspberry Pi ngắt kết nối! Code={e.code}, Reason='{e.reason}', "
+            f"LastFrame=#{last_frame_id}, MaxExec={max_yolo_ms:.1f}ms, CPU={psutil.cpu_percent()}%"
+        )
     except Exception as e:
         if not stop_event.is_set():
-            print(f"Lỗi WebSocket: {e}")
+            cloud_logger.error(
+                f"[WS-ERR] Lỗi ngoại lệ WebSocket ({type(e).__name__}: {e}) tại Frame #{last_frame_id}"
+            )
+    finally:
+        wd.cancel()
 
 def generate_server_stream():
     global active_viewers

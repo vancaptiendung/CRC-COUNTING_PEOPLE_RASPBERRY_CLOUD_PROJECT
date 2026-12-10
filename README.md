@@ -1,7 +1,7 @@
 # Edge–Cloud AI People Counter & Stealth Security Recorder
 
-Hệ thống giám sát, đếm người ra/vào phòng theo thời gian thực và ghi hình an ninh ngầm dựa trên kiến trúc phân tán **Edge–Cloud**:
-* **Edge Node (Raspberry Pi + Picamera2):** Thu thập hình ảnh góc rộng, xử lý tiền kỳ (`320×240`), truyền dữ liệu bất đồng bộ qua **WebSocket Pipelining**, theo dõi đa đối tượng theo quán tính (Centroid + Velocity Prediction), ghi hình an ninh H.264 phân đoạn ẩn hoàn toàn với khách, lưu trữ SQLite phân lớp và cung cấp Web Dashboard phân quyền.
+Hệ thống giám sát, đếm người ra/vào phòng theo thời gian thực, tự động bù sáng thông minh và ghi hình an ninh ngầm dựa trên kiến trúc phân tán **Edge–Cloud**:
+* **Edge Node (Raspberry Pi + Picamera2 + BH1750/Relay):** Thu thập hình ảnh góc rộng, xử lý tiền kỳ (`320×240`), truyền dữ liệu bất đồng bộ qua **WebSocket Pipelining**, theo dõi đa đối tượng theo quán tính (Centroid + Velocity Prediction), tự động điều khiển đèn trợ sáng theo ngưỡng Lux (`BH1750` + `Relay GPIO 27`), ghi hình an ninh H.264 phân đoạn ngầm, thu thập Telemetry phần cứng và lưu trữ SQLite phân lớp.
 * **Cloud Inference Node (FastAPI + YOLOv8n):** Nhận luồng nhị phân qua mạng VPN lưới **Tailscale**, chạy suy luận nhận diện người (`person`, `imgsz=320`) và trả về tọa độ bounding box với độ trễ thấp.
 
 ---
@@ -16,23 +16,26 @@ CRC-COUNTING_PEOPLE_RASPBERRY_CLOUD_PROJECT/
 │   ├── config.py               # Nạp biến môi trường (.env), hằng số cấu hình & RotatingFileHandler
 │   ├── security.py             # Lớp SecurityManager (HMAC-SHA256 session, chống CSRF & Brute-force)
 │   ├── state.py                # Quản lý trạng thái runtime & lưu trữ JSON nguyên tử (atomic write)
-│   ├── database.py             # Lớp SQLiteHistoryManager (traffic_logs, audit_logs, daily_summaries)
+│   ├── database.py             # Lớp SQLiteHistoryManager (traffic_logs, audit_logs, daily_summaries, telemetry_logs)
 │   ├── tracker.py              # Lớp PeopleCounter (thuật toán theo dõi quán tính & kiểm đếm)
+│   ├── light_service.py        # Lớp LightAndTelemetryManager (Cảm biến I2C BH1750, Relay an toàn 7.5s & Telemetry Pi)
 │   ├── recorder.py             # Lớp VideoRecorderManager (ghi H.264 phân đoạn, OSD an ninh, nén ZIP + SHA-256)
 │   ├── camera_service.py       # Lớp CameraManager (Picamera2, lịch nghỉ 18:00–06:00, chốt sổ 00:00, MJPEG)
 │   ├── ws_client.py            # Lớp CloudWSClient (WebSocket Pipelining bất đồng bộ)
-│   ├── routes.py               # Định nghĩa các REST API (Auth, Admin Control, Logs, Export CSV, ZIP Archives)
+│   ├── routes.py               # Định nghĩa các REST API (Auth, Admin Control, Đèn, Telemetry, Logs, CSV, ZIP)
+│   ├── net_bench_client.py     # Công cụ đo độ trễ RTT và thông lượng tối đa WebSocket từ Pi tới Cloud
 │   ├── templates/
 │   │   └── dashboard.html      # Giao diện Web Dashboard tách biệt hoàn toàn khỏi logic Python
 │   ├── .env                    # Biến môi trường cục bộ (không commit lên Git)
 │   ├── pi_counter_state.json   # Trạng thái bộ đếm & cấu hình gần nhất (không commit)
-│   ├── pi_history.db           # Cơ sở dữ liệu SQLite lưu lịch sử & chốt sổ ngày (không commit)
+│   ├── pi_history.db           # Cơ sở dữ liệu SQLite lưu lịch sử, Telemetry & chốt sổ ngày (không commit)
 │   ├── recordings/             # Thư mục lưu các đoạn video .mp4 tạm trong ngày (không commit)
-│   ├── archives/               # Thư mục lưu gói .zip (Video + CSV) xoay vòng tối đa 7 ngày / 18GB (không commit)
+│   ├── archives/               # Thư mục lưu gói .zip (Video + Traffic CSV + Telemetry CSV) tối đa 7 ngày / 18GB
 │   └── logs/
 │       └── system.log          # Nhật ký kỹ thuật & mạng xoay vòng tối đa 5MB x 3 file (không commit)
 ├── cloud-server/
 │   ├── web_server.py           # Server AI suy luận YOLOv8n & WebSocket Endpoint
+│   ├── net_bench_server.py     # Server giả lập nhận gói tin để đo băng thông mạng thuần túy (Port 8001)
 │   └── .env                    # Token xác thực WebSocket cục bộ (không commit lên Git)
 ├── .gitignore                  # Chặn các file nhạy cảm, DB, log, video, zip và trọng số model
 └── README.md
@@ -50,10 +53,11 @@ CRC-COUNTING_PEOPLE_RASPBERRY_CLOUD_PROJECT/
 | **Mạng kết nối** | Tailscale Mesh VPN (WireGuard P2P) | Xác thực qua header `Authorization: Bearer <WS_TOKEN>` |
 | **Model AI** | `YOLOv8n` (`classes=[0]`, `imgsz=320`) | Chỉ lọc class người (`person`) để tối ưu tốc độ |
 | **Tốc độ thực tế** | **18–25+ FPS** (E2E latency ~60–110 ms) | Cải thiện gấp 3–4 lần so với kiến trúc HTTP tuần tự ban đầu |
+| **Đèn trợ sáng Auto** | Cảm biến `BH1750` (I2C Bus 3, `0x23`) + `Relay` (`GPIO 27`) | Hoạt động `06:00–18:00`, ngưỡng `< 35 lx` bật / `> 45 lx` tắt (khóa an toàn `7.5s`) |
 | **Ghi hình An ninh** | `640×480` @ `10 FPS`, H.264 (`libx264`, CRF 28) | Phân đoạn mỗi `x` phút; ẩn hoàn toàn với người dùng thường |
 | **Chứng thực & OSD** | Watermark ngày giờ + chỉ số AI + mã băm `SHA-256` | Hỗ trợ tùy chọn lưu kèm khung AI hoặc video gốc sạch |
-| **Lịch vận hành** | Tắt camera `18:00` – Bật `06:00` \| Chốt sổ & ZIP `00:00` | Lưu tối đa 7 ngày hoặc 18GB (tự động xóa bản cũ nhất) |
-| **Lưu trữ & Logging** | SQLite WAL (`pi_history.db`) + `RotatingFileHandler` | Tách biệt dữ liệu báo cáo CSV và log kỹ thuật hệ thống |
+| **Lịch vận hành** | Tắt camera/đèn `18:00` – Bật `06:00` \| Chốt sổ & ZIP `00:00` | Lưu tối đa 7 ngày hoặc 18GB (tự động xóa bản cũ nhất) |
+| **Lưu trữ & Telemetry** | SQLite WAL (`pi_history.db`) + `RotatingFileHandler` | Lưu thêm mẫu mỗi phút: Lux, số lần bật đèn, CPU, RAM, nhiệt độ Pi |
 
 ---
 
@@ -62,9 +66,9 @@ CRC-COUNTING_PEOPLE_RASPBERRY_CLOUD_PROJECT/
 ### Bước 1: Cài đặt thư viện và công cụ nén video
 * **Trên Raspberry Pi:**
   ```bash
-  sudo apt update && sudo apt install -y ffmpeg
-  pip install fastapi uvicorn websockets opencv-python-headless numpy python-dotenv
-  # Đảm bảo đã cài sẵn python3-picamera2 trên Raspberry Pi OS
+  sudo apt update && sudo apt install -y ffmpeg python3-smbus i2c-tools
+  pip install fastapi uvicorn websockets opencv-python-headless numpy python-dotenv smbus2 gpiozero psutil
+  # Đảm bảo đã bật I2C (raspi-config) và cài sẵn python3-picamera2 trên Raspberry Pi OS
   ```
 * **Trên Cloud Server:**
   ```bash
@@ -129,6 +133,10 @@ python3 -c "import secrets; print(secrets.token_hex(32))"
   WantedBy=multi-user.target
   ```
 
+### Bước 4: Kiểm tra thông lượng mạng (Tùy chọn Benchmark)
+* Chạy server đo tốc độ trên Cloud: `python3 cloud-server/net_bench_server.py`
+* Chạy client đo từ Raspberry Pi: `python3 raspberry-pi/net_bench_client.py ws://<CLOUD_IP>:8001/bench`
+
 ---
 
 ## 4. Các vấn đề thực tế đã gặp & Giải pháp khắc phục
@@ -143,7 +151,7 @@ python3 -c "import secrets; print(secrets.token_hex(32))"
 
 ### Vấn đề 3: Tách biệt lịch phần cứng (18:00–06:00) và lịch chốt sổ + nén ZIP (00:00)
 * **Nguyên nhân:** Cần tắt camera vào ban đêm (`18:00`) để nghỉ ngơi nhưng vẫn giữ nguyên số liệu trong ngày cho tới hết ngày (`00:00`) mới tổng kết và đóng gói dữ liệu.
-* **Giải pháp:** Đồng bộ múi giờ hệ thống sang `Asia/Ho_Chi_Minh`; tách riêng tác vụ tắt mắt camera lúc **18:00** (không reset bộ đếm) và tác vụ chuyển ngày lúc **00:00** để chốt sổ `daily_summaries`, reset bộ đếm về `0`, xuất file CSV và đóng gói toàn bộ video trong ngày thành file `.zip` kèm mã băm `SHA-256`.
+* **Giải pháp:** Đồng bộ múi giờ hệ thống sang `Asia/Ho_Chi_Minh`; tách riêng tác vụ tắt mắt camera lúc **18:00** (không reset bộ đếm) và tác vụ chuyển ngày lúc **00:00** để chốt sổ `daily_summaries`, reset bộ đếm về `0`, xuất file CSV (Traffic + Telemetry) và đóng gói toàn bộ video trong ngày thành file `.zip` kèm mã băm `SHA-256`.
 
 ### Vấn đề 4: Ghi hình an ninh tàng hình & Tối ưu thẻ nhớ 20GB trong 7 ngày
 * **Nguyên nhân:** Video ghi thô dễ gây tràn thẻ nhớ SD, dễ hỏng file nếu mất điện đột ngột và không được để lộ trạng thái đang ghi hình cho người dùng thường trên trang công khai.
@@ -152,24 +160,36 @@ python3 -c "import secrets; print(secrets.token_hex(32))"
   2. **Chuẩn nén H.264 & Phân đoạn:** Mã hóa qua `ffmpeg` (`libx264`, CRF 28, `10 FPS`) giúp 1 tuần ghi hình chỉ chiếm ~10GB (theo lịch 12h/ngày), cắt file mỗi `x` phút để chống mất dữ liệu khi cúp điện và tự động xoay vòng xóa file cũ vượt quá `7 ngày` hoặc `18GB`.
   3. **Chứng thực & Debug AI:** Tự động in thanh watermark `YYYY-MM-DD HH:MM:SS | LAB-CAM-01` và chỉ số `AI: OK (FPS | ms)` lên video lưu trữ, hỗ trợ chuyển đổi linh hoạt giữa chế độ **Ghi kèm khung AI** (để debug tracker) và **Video sạch** (để nhận diện rõ mặt/đồ vật).
 
-### Vấn đề 5: Tách bạch dữ liệu báo cáo & Nhật ký kỹ thuật hệ thống
+### Vấn đề 5: Tách bạch dữ liệu báo cáo, Telemetry phần cứng & Nhật ký kỹ thuật
 * **Nguyên nhân:** Gộp chung sự kiện người ra/vào với lỗi rớt mạng và thao tác cấu hình vào cùng một bảng làm nhiễu báo cáo CSV và tăng tần suất ghi thẻ nhớ SD.
 * **Giải pháp:** Phân tách thành 2 lớp chuẩn:
-  1. **SQLite (`pi_history.db` — chế độ WAL):** Tách riêng 3 bảng `traffic_logs` (ra/vào/chỉnh tay), `audit_logs` (thao tác Admin, lịch vận hành & mã SHA-256 gói ZIP) và `daily_summaries` (tổng kết 00:00), hỗ trợ tra cứu theo ngày và xuất CSV sạch.
+  1. **SQLite (`pi_history.db` — chế độ WAL):** Tách riêng 4 bảng `traffic_logs` (ra/vào/chỉnh tay), `audit_logs` (thao tác Admin, lịch vận hành & mã SHA-256 gói ZIP), `daily_summaries` (tổng kết 00:00) và `telemetry_logs` (mẫu mỗi phút về độ sáng Lux, số lần bật đèn, CPU, RAM, nhiệt độ Pi).
   2. **System Log (`logs/system.log`):** Dùng `RotatingFileHandler` (giới hạn 5MB × 3 file) ghi nhận lỗi kết nối WebSocket, nghẽn băng thông và sự cố phần cứng.
 
-## 5. Các vấn đề và hướng giải pháp hiện tại:
-1. Camera hoạt động không tốt trong môi trường thiếu sáng, do khi chuyển qua tới cloud thì phải ép ảnh xuống 320×240 nên nếu khoogn đủ ánh sáng có thể đếm sai. đặt biệt là khi tắt đèn thì không thể đếm.
-  - Điều này liên quan tới 2 điều: nghẽn cổ chai, do phải ép ảnh xuống nên không thể đếm và camera ras khoogn thể chụp trong tối.
-  - giải pháp 1: lắp cảm biến đèn , khi đủ tối và đạt đủ điều kiện như đang trong giờ hoạt động thì sẽ bật đèn tạm thời, có thể thêm các điều kiện để tránh phải bật đèn vào buối tối.
-  - giải pháp 2: tăng thông lượng lên, qua đó có thể tăng độ phân giải, hoặc ít nhất là tăng fps. Đang nghiên cứu port forwarding trên openstack để có thể truy cập trực tiếp từ ras tới cloud mà không thông qua tailscale. hoặc sử dụng 1 phwuong pháp nào đó tăng tốc độ mạng lên tối đa (sài dây mạng trực tiếp chẳng hạn).
+---
 
-2. Chưa làm được hệ thống backup khi hệ thống gặp lỗi:
-  - Khi cúp điện thì chưa giải quyết được, nhưng do kếu nối tới cloud, nên nếu mạng gặp trục trặc thì tự nhiên sẽ không đếm được.
-  - giải pháp khả thi hiện tại: khi phát hiện ngắt kết nối thì sẽ tự động lưu lại đoạn video đó rồi khi có mạng thì gửi lên sau, vấn đề là như vậy thì sẽ bị nghẹt tiếp, video cũ chưa xử lý xong mà đã phải xử lý ảnh mới. nên phải giải quyết vấn đề 3 trước.
+## 5. Tiến độ hiện tại, hạn chế tồn đọng & Hướng phát triển tiếp theo
 
-3. Không hẵn là 1 vấn đề, mà là 1 đề xuất, thay vì gửi toàn bộ ảnh lên lúc stream, thì chỉ gửi ảnh khi phát hiện vật thể, sử dụng 1 thư viện nhận diện hình ảnh nhẹ, khi phát hiện có vật chuyển động thì sẽ lập tức gửi lên cloud, nó giải quyết được hẳn 4 vấn đề:
-  - Tiêu hao tài nguyên CPU của cloud khi không cần thiết, khi cloud ai xử lý ảnh, mặc dù ảnh không có gì thì vẫn phải xử lý, khiên cho cpu luôn ở mức 30-40%.
-  - Giải quyết được vấn đề 2, đó là do thời gian không xủ lý có thể xử lý những video còn tồn động lại do các vấn đề mạng.
-  - Do xem được lúc nào có vật thể, sẽ dễ xác định hơn trong lúc xem lại replay, bình thường khi có người vào mà hệ thống không đếm thì khi xem lại video sẽ không thể xác định thời điểm bị lỗi, thông qua sơ đồ phát hiện vật thể có thể dễ dàng xác định điểm lỗi.
-  - Giải quyết được vấn đề do giải pháp lắp đèn ở vấn đề 1, khi phát hiện vật thể mới bật đèn sẽ giúp giảm thiểu tối đa thời gian bật đèn.
+### Trạng thái triển khai thực tế
+* **Đã hoàn thiện module Đèn trợ sáng tự động (`light_service.py`):** Đã tích hợp cảm biến ánh sáng **BH1750** (giao tiếp I2C) và **Relay điều khiển đèn** (`GPIO 27`) kèm cơ chế trễ trễ ngưỡng sáng/tối (Hysteresis `< 35 lx` bật, `> 45 lx` tắt), giới hạn giờ hoạt động `06:00–18:00` và khóa an toàn tối thiểu `7.5s` chống nháy relay liên tục.
+* **Hiệu quả bước đầu:** Hình ảnh thu được trong điều kiện thiếu sáng rõ nét hơn, giảm bớt hiện tượng mất dấu đối tượng khi phòng tắt đèn ban ngày. Tuy nhiên, **đây mới chỉ là giải pháp phần cứng bước đầu, chưa giải quyết triệt để toàn bộ các bài toán cốt lõi** dưới đây.
+
+### Các vấn đề còn tồn đọng & Hướng giải pháp
+
+1. **Hạn chế về chất lượng ảnh truyền tải & bật đèn chưa tối ưu theo ngữ cảnh:**
+   * **Thực trạng:** Do phải nén ảnh xuống `320×240` để truyền qua mạng nên khi ánh sáng yếu hoặc ngược sáng, ảnh vẫn bị bệt chi tiết dẫn đến đếm sai. Ngoài ra, đèn hiện tại bật thuần túy theo ngưỡng tối (`Lux`) trong khung `06:00–18:00` chứ chưa kết hợp điều kiện phát hiện chuyển động, gây lãng phí điện khi phòng tối nhưng không có người.
+   * **Hướng giải quyết:**
+     * Kết hợp **phát hiện chuyển động (Motion Detection)** làm điều kiện kích hoạt đèn: chỉ bật đèn khi `Trời tối (Lux < ngưỡng)` **VÀ** `Có vật thể chuyển động` trong khung giờ hoạt động.
+     * Nghiên cứu **Port Forwarding trực tiếp trên OpenStack** (hoặc tối ưu đường truyền LAN/Ethernet trực tiếp) để loại bỏ lớp trung gian Tailscale, tăng thông lượng mạng nhằm nâng độ phân giải gửi AI lên mức cao hơn (`416×416` hoặc `640×480`).
+
+2. **Chưa có cơ chế lưu đệm & xử lý bù khi mất kết nối Cloud (Offline Resilience):**
+   * **Thực trạng:** Khi mất điện thì hệ thống dừng hoàn toàn; còn khi đường truyền Internet/VPN tới Cloud bị gián đoạn, Raspberry Pi vẫn quay video nhưng không thể nhận tọa độ từ YOLO nên bỏ sót lượt người ra/vào trong khoảng thời gian rớt mạng.
+   * **Hướng giải quyết:** Khi phát hiện `ws_connected == False`, tự động đánh dấu/lưu lại phân đoạn video có chuyển động trong lúc mất mạng và đẩy bù lên Cloud để suy luận lại khi có mạng trở lại. Để tránh làm nghẽn luồng xử lý thời gian thực khi đẩy bù, cần triển khai **Giải pháp 3** trước.
+
+3. **Lọc khung hình thông minh tại Edge trước khi gửi lên Cloud (Edge Motion Trigger):**
+   * **Thực trạng:** Hiện tại Raspberry Pi gửi liên tục toàn bộ khung hình lên Cloud kể cả khi khung hình tĩnh hoàn toàn (không có người), gây lãng phí băng thông và khiến CPU trên Cloud Server luôn duy trì ở mức `30–40%` một cách không cần thiết.
+   * **Hướng giải quyết:** Tích hợp thuật toán phát hiện chuyển động siêu nhẹ ngay trên Raspberry Pi (như Background Subtraction / Frame Differencing bằng OpenCV) để **chỉ gửi frame lên Cloud khi phát hiện có vật thể di chuyển**. Cơ chế này đồng thời giải quyết được 4 bài toán:
+     * **Giảm tải tài nguyên Cloud:** Tiết kiệm đáng kể CPU và băng thông mạng trong các khoảng thời gian phòng vắng người.
+     * **Tạo khoảng trống xử lý bù (Backlog):** Tận dụng thời gian rảnh khi không có người để Cloud xử lý nốt các đoạn video tồn đọng do sự cố rớt mạng ở **Vấn đề 2**.
+     * **Hỗ trợ hậu kiểm (Replay Debug):** Lưu lại mốc thời gian có chuyển động giúp đối chiếu nhanh trên video lưu trữ những thời điểm có người đi qua nhưng AI đếm thiếu.
+     * **Tối ưu bật/tắt đèn trợ sáng:** Chỉ kích hoạt relay đèn khi thực sự có người/vật thể di chuyển trong vùng tối, giảm tối đa thời gian bật đèn thừa.
