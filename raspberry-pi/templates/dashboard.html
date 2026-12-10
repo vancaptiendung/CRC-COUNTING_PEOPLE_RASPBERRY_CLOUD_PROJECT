@@ -156,10 +156,123 @@
         }
         .note { font-size: 12px; color: var(--text-muted); line-height: 1.5; }
 
-        .telemetry-grid {
-            display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px;
+        /* --- KHỐI BIỂU ĐỒ TELEMETRY THẲNG HÀNG THỜI GIAN --- */
+        .telemetry-stack {
+            margin-top: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
         }
-        @media (max-width: 960px) { .telemetry-grid { grid-template-columns: 1fr; } }
+        .sync-chart-block {
+            background: var(--bg-elevated);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 12px 8px;
+        }
+        .sync-chart-title {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--text-main);
+            margin-bottom: 6px;
+        }
+        .legend-inline {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            font-size: 11px;
+            color: var(--text-muted);
+            font-weight: 500;
+        }
+        .legend-inline span {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .leg-line {
+            width: 12px;
+            height: 3px;
+            border-radius: 2px;
+            display: inline-block;
+        }
+        .hourly-canvas-box {
+            position: relative;
+            height: 128px;
+            width: 100%;
+            cursor: zoom-in;
+        }
+
+        /* --- KHUNG PHÓNG TO TỪNG PHÚT & CUỘN NGANG ĐỒNG BỘ --- */
+        .zoom-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 12px;
+            background: var(--bg-elevated);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 14px;
+            margin-bottom: 12px;
+            font-size: 12px;
+        }
+        .zoom-toolbar input[type=range] {
+            width: 170px;
+        }
+        .zoom-preset-btns {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+        .zoom-preset-btns button {
+            padding: 4px 9px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background: var(--bg-card);
+            color: var(--text-main);
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .zoom-preset-btns button:hover {
+            border-color: var(--accent-blue);
+            color: var(--accent-blue);
+        }
+        .sync-scroll-viewport {
+            width: 100%;
+            overflow-x: auto;
+            overflow-y: hidden;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--bg-body);
+            padding: 10px;
+        }
+        .sync-scroll-inner {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            min-width: 100%;
+        }
+        .minute-chart-box {
+            position: relative;
+            height: 142px;
+            width: 100%;
+        }
+        .sticky-label-bar {
+            position: sticky;
+            left: 0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            width: 100%;
+            max-width: calc(100vw - 90px);
+            margin-bottom: 4px;
+            font-size: 12px;
+            font-weight: 600;
+        }
 
         .logs-section { margin-top: 20px; }
         .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
@@ -219,17 +332,17 @@
         body.is-admin .admin-only.grid-box { display: grid !important; }
 
         .modal-backdrop {
-            display: none; position: fixed; inset: 0; background: rgba(5, 8, 15, 0.8);
-            backdrop-filter: blur(4px); z-index: 50; justify-content: center; align-items: center; padding: 16px;
+            display: none; position: fixed; inset: 0; background: rgba(5, 8, 15, 0.85);
+            backdrop-filter: blur(4px); z-index: 50; justify-content: center; align-items: center; padding: 14px;
         }
         .modal-backdrop.open { display: flex; }
         .modal {
             background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
-            padding: 24px; width: 100%; max-width: 360px; box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+            padding: 20px; width: 100%; max-width: 360px; box-shadow: 0 20px 40px rgba(0,0,0,0.5);
         }
-        .modal.modal-wide { max-width: 1060px; width: 96%; }
-        .modal h3 { font-size: 17px; margin-bottom: 6px; }
-        .modal p { font-size: 13px; color: var(--text-muted); margin-bottom: 16px; }
+        .modal.modal-wide { max-width: 1240px; width: 98%; max-height: 94vh; overflow-y: auto; }
+        .modal h3 { font-size: 17px; margin-bottom: 4px; }
+        .modal p { font-size: 13px; color: var(--text-muted); margin-bottom: 14px; }
         .modal input[type=password] {
             width: 100%; padding: 11px 12px; border-radius: 8px; border: 1px solid var(--border);
             background: var(--bg-body); color: var(--text-main); font-size: 14px; margin-bottom: 12px;
@@ -427,30 +540,61 @@
             </div>
         </div>
 
-        <div class="telemetry-grid admin-only grid-box">
-            <div class="card">
-                <div class="card-header">
-                    <span>Ánh Sáng & Số Lần Bật Đèn Theo Giờ (00h–23h)</span>
-                    <button class="btn active" style="padding:5px 10px; font-size:12px;" onclick="openMinuteZoom()">
-                        🔍 Phóng to từng phút
+        <!-- KHỐI 3 BIỂU ĐỒ TELEMETRY SONG SONG & THẲNG HÀNG THEO GIỜ (00h–23h) -->
+        <div class="card admin-only block" style="margin-top:20px;">
+            <div class="card-header">
+                <span>Biểu Đồ Thông Số Đồng Bộ Theo Giờ (00h–23h)</span>
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <span id="net_summary_badge" class="c-red" style="font-size:12px; text-transform:none;">Mất gói: 0 lần • 0s</span>
+                    <button class="btn active" style="padding:5px 12px; font-size:12px;" onclick="openMinuteZoom()">
+                        🔍 Phóng to chi tiết từng phút
                     </button>
                 </div>
-                <canvas id="lightHourlyChart" height="130"></canvas>
             </div>
 
-            <div class="card">
-                <div class="card-header">
-                    <span>CPU, RAM & Nhiệt Độ Raspberry Pi Theo Giờ (00h–23h)</span>
+            <div class="telemetry-stack">
+                <!-- 1. Ánh sáng & Bật đèn -->
+                <div class="sync-chart-block">
+                    <div class="sync-chart-title">
+                        <span>1. Cường Độ Ánh Sáng & Số Lần Bật Đèn</span>
+                        <div class="legend-inline">
+                            <span><i class="leg-line" style="background:#38bdf8;"></i>Độ sáng TB (Lux)</span>
+                            <span><i class="leg-line" style="background:#f59e0b;"></i>Số lần bật đèn</span>
+                        </div>
+                    </div>
+                    <div class="hourly-canvas-box" onclick="openMinuteZoom()" title="Bấm để phóng to từng phút">
+                        <canvas id="lightHourlyChart"></canvas>
+                    </div>
                 </div>
-                <canvas id="sysHourlyChart" height="130"></canvas>
-            </div>
 
-            <div class="card" style="grid-column: 1 / -1;">
-                <div class="card-header">
-                    <span>Mất Toàn Bộ Gói & Thời Gian Mất Gói Theo Giờ (00h–23h)</span>
-                    <span id="net_summary_badge" class="c-red" style="font-size:12px;">Tổng trong ngày: 0 lần • 0s</span>
+                <!-- 2. Phần cứng Raspberry Pi -->
+                <div class="sync-chart-block">
+                    <div class="sync-chart-title">
+                        <span>2. Tài Nguyên Phần Cứng Raspberry Pi</span>
+                        <div class="legend-inline">
+                            <span><i class="leg-line" style="background:#10b981;"></i>CPU (%)</span>
+                            <span><i class="leg-line" style="background:#a855f7;"></i>RAM (%)</span>
+                            <span><i class="leg-line" style="background:#f43f5e;"></i>Nhiệt độ (°C)</span>
+                        </div>
+                    </div>
+                    <div class="hourly-canvas-box" onclick="openMinuteZoom()" title="Bấm để phóng to từng phút">
+                        <canvas id="sysHourlyChart"></canvas>
+                    </div>
                 </div>
-                <canvas id="netHourlyChart" height="82"></canvas>
+
+                <!-- 3. Mất gói & Thời gian gián đoạn -->
+                <div class="sync-chart-block">
+                    <div class="sync-chart-title">
+                        <span>3. Số Lần Mất Toàn Bộ Gói & Thời Gian Mất Gói</span>
+                        <div class="legend-inline">
+                            <span><i class="leg-line" style="background:#ef4444;"></i>Số lần mất gói (lần)</span>
+                            <span><i class="leg-line" style="background:#fbbf24;"></i>Thời gian mất gói (giây)</span>
+                        </div>
+                    </div>
+                    <div class="hourly-canvas-box" onclick="openMinuteZoom()" title="Bấm để phóng to từng phút">
+                        <canvas id="netHourlyChart"></canvas>
+                    </div>
+                </div>
             </div>
         </div>
 
@@ -524,17 +668,77 @@
         </div>
     </div>
 
+    <!-- MODAL PHÓNG TO CHI TIẾT TỪNG PHÚT & ĐIỀU CHỈNH PX / PHÚT + CUỘN NGANG -->
     <div class="modal-backdrop" id="minute_zoom_modal">
         <div class="modal modal-wide">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap;">
                 <div>
-                    <h3>Chi Tiết Cường Độ Sáng (Lux) & Số Lần Bật Đèn Theo Từng Phút</h3>
+                    <h3>Biểu Đồ Chi Tiết Theo Từng Phút (Đồng Bộ Trục Thời Gian)</h3>
                     <p style="margin-bottom:0;" id="zoom_date_label">Dữ liệu tính từ 00:00 đến 23:59</p>
                 </div>
                 <button class="btn" onclick="closeMinuteZoom()">✕ Đóng</button>
             </div>
-            <div style="background:var(--bg-body); border:1px solid var(--border); border-radius:12px; padding:14px;">
-                <canvas id="lightMinuteChart" height="125"></canvas>
+
+            <div class="zoom-toolbar">
+                <span style="color:var(--text-muted); font-weight:600;">Tỷ lệ giãn thời gian:</span>
+                <input type="range" id="px_per_min_slider" min="0" max="24" step="0.5" value="3"
+                       oninput="setMinuteZoomScale(this.value)">
+                <strong class="c-blue" id="px_per_min_label">3.0 px / phút</strong>
+                <div class="zoom-preset-btns">
+                    <button type="button" onclick="setMinuteZoomScale(0)">Khớp khung</button>
+                    <button type="button" onclick="setMinuteZoomScale(1)">1 px/phút</button>
+                    <button type="button" onclick="setMinuteZoomScale(3)">3 px/phút</button>
+                    <button type="button" onclick="setMinuteZoomScale(8)">8 px/phút</button>
+                    <button type="button" onclick="setMinuteZoomScale(16)">16 px/phút</button>
+                </div>
+                <span style="color:var(--text-muted); margin-left:auto;">💡 Cuộn ngang hoặc giữ <b>Shift + Lăn chuột</b> để xem các mốc giờ</span>
+            </div>
+
+            <div class="sync-scroll-viewport" id="minute_scroll_viewport">
+                <div class="sync-scroll-inner" id="minute_scroll_inner">
+                    <!-- 1. Ánh sáng & Bật đèn (Phút) -->
+                    <div class="sync-chart-block">
+                        <div class="sticky-label-bar">
+                            <span>1. Cường Độ Ánh Sáng & Số Lần Bật Đèn (Từng Phút)</span>
+                            <div class="legend-inline">
+                                <span><i class="leg-line" style="background:#38bdf8;"></i>Độ sáng (Lux)</span>
+                                <span><i class="leg-line" style="background:#f59e0b;"></i>Bật đèn / phút</span>
+                            </div>
+                        </div>
+                        <div class="minute-chart-box">
+                            <canvas id="lightMinuteChart"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- 2. CPU, RAM, Nhiệt độ (Phút) -->
+                    <div class="sync-chart-block">
+                        <div class="sticky-label-bar">
+                            <span>2. CPU, RAM & Nhiệt Độ Raspberry Pi (Từng Phút)</span>
+                            <div class="legend-inline">
+                                <span><i class="leg-line" style="background:#10b981;"></i>CPU (%)</span>
+                                <span><i class="leg-line" style="background:#a855f7;"></i>RAM (%)</span>
+                                <span><i class="leg-line" style="background:#f43f5e;"></i>Nhiệt độ (°C)</span>
+                            </div>
+                        </div>
+                        <div class="minute-chart-box">
+                            <canvas id="sysMinuteChart"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- 3. Mất gói & Thời gian mất gói (Phút) -->
+                    <div class="sync-chart-block">
+                        <div class="sticky-label-bar">
+                            <span>3. Số Lần Mất Toàn Bộ Gói & Thời Gian Mất Gói (Từng Phút)</span>
+                            <div class="legend-inline">
+                                <span><i class="leg-line" style="background:#ef4444;"></i>Số lần mất gói</span>
+                                <span><i class="leg-line" style="background:#fbbf24;"></i>Thời gian mất (s)</span>
+                            </div>
+                        </div>
+                        <div class="minute-chart-box">
+                            <canvas id="netMinuteChart"></canvas>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -574,9 +778,114 @@
         let sliderDragging = false;
         let currentTab = 'traffic';
         let cachedMinutesData = [];
+        let currentPxPerMin = 3.0;
 
         const todayLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0];
         document.getElementById('log_date').value = todayLocal;
+
+        // Plugin vẽ đường gióng dọc đồng bộ giữa các biểu đồ khi di chuột
+        const verticalCrosshairPlugin = {
+            id: 'verticalCrosshair',
+            afterDraw(chart) {
+                const activeEls = chart.getActiveElements();
+                if (!activeEls || activeEls.length === 0) return;
+                const x = activeEls[0].element.x;
+                const { top, bottom } = chart.chartArea;
+                const ctx = chart.ctx;
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(x, top);
+                ctx.lineTo(x, bottom);
+                ctx.lineWidth = 1;
+                ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+                ctx.setLineDash([4, 3]);
+                ctx.stroke();
+                ctx.restore();
+            }
+        };
+        Chart.register(verticalCrosshairPlugin);
+
+        function bindSyncedHover(chartsList) {
+            chartsList.forEach(srcChart => {
+                srcChart.canvas.addEventListener('mousemove', (e) => {
+                    const points = srcChart.getElementsAtEventForMode(e, 'index', { intersect: false }, true);
+                    const idx = points.length ? points[0].index : -1;
+                    chartsList.forEach(target => {
+                        if (target === srcChart) return;
+                        if (idx >= 0) {
+                            const active = [];
+                            target.data.datasets.forEach((ds, dsIdx) => {
+                                if (target.getDatasetMeta(dsIdx).data[idx]) {
+                                    active.push({ datasetIndex: dsIdx, index: idx });
+                                }
+                            });
+                            target.setActiveElements(active);
+                            target.tooltip.setActiveElements(active, { x: 0, y: 0 });
+                        } else {
+                            target.setActiveElements([]);
+                            target.tooltip.setActiveElements([], { x: 0, y: 0 });
+                        }
+                        target.update('none');
+                    });
+                });
+                srcChart.canvas.addEventListener('mouseleave', () => {
+                    chartsList.forEach(target => {
+                        target.setActiveElements([]);
+                        target.tooltip.setActiveElements([], { x: 0, y: 0 });
+                        target.update('none');
+                    });
+                });
+            });
+        }
+
+        // Khóa cố định chiều rộng trục tung 2 bên (52px) để 3 biểu đồ thẳng hàng tuyệt đối về thời gian
+        function buildAlignedLineOptions({ showXLabels = true, maxTicks = 24, yLeftColor = '#38bdf8', yRightColor = '#f59e0b', yMax = undefined, yStep = undefined, y1Step = undefined }) {
+            return {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                interaction: { mode: 'index', intersect: false },
+                layout: { padding: { left: 2, right: 2, top: 4, bottom: 0 } },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        backgroundColor: 'rgba(15, 23, 42, 0.94)',
+                        borderColor: '#334155',
+                        borderWidth: 1,
+                        titleColor: '#f8fafc',
+                        bodyColor: '#e2e8f0'
+                    }
+                },
+                scales: {
+                    x: {
+                        ticks: {
+                            display: showXLabels,
+                            color: '#64748b',
+                            font: { size: 10 },
+                            maxRotation: 0,
+                            autoSkip: true,
+                            maxTicksLimit: maxTicks
+                        },
+                        grid: { color: 'rgba(30, 41, 59, 0.6)' }
+                    },
+                    y: {
+                        beginAtZero: true,
+                        max: yMax,
+                        position: 'left',
+                        afterFit(scale) { scale.width = 52; },
+                        ticks: { color: yLeftColor, font: { size: 10 }, stepSize: yStep },
+                        grid: { color: '#1e293b' }
+                    },
+                    y1: {
+                        beginAtZero: true,
+                        position: 'right',
+                        afterFit(scale) { scale.width = 52; },
+                        ticks: { color: yRightColor, font: { size: 10 }, stepSize: y1Step },
+                        grid: { display: false }
+                    }
+                }
+            };
+        }
 
         const chart = new Chart(document.getElementById('lossChart').getContext('2d'), {
             type: 'bar',
@@ -597,137 +906,281 @@
             }
         });
 
+        const hours24Labels = Array.from({length: 24}, (_, i) => String(i).padStart(2, '0') + 'h');
+
+        // 3 BIỂU ĐỒ THEO GIỜ (DẠNG ĐƯỜNG THẲNG, THẲNG HÀNG THỜI GIAN)
         const lightHourlyChart = new Chart(document.getElementById('lightHourlyChart').getContext('2d'), {
-            type: 'bar',
+            type: 'line',
             data: {
-                labels: Array.from({length: 24}, (_, i) => String(i).padStart(2, '0') + 'h'),
-                datasets: [
-                    { label: 'Độ sáng TB (Lux)', data: [], backgroundColor: '#38bdf8', borderRadius: 3, yAxisID: 'y' },
-                    { label: 'Số lần bật đèn', data: [], backgroundColor: '#f59e0b', borderRadius: 3, yAxisID: 'y1' }
-                ]
-            },
-            options: {
-                animation: false,
-                plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 } } } },
-                scales: {
-                    x: { ticks: { color: '#64748b', font: { size: 10 } }, grid: { display: false } },
-                    y: { beginAtZero: true, position: 'left', ticks: { color: '#38bdf8' }, grid: { color: '#1e293b' } },
-                    y1: { beginAtZero: true, position: 'right', ticks: { color: '#f59e0b', stepSize: 1 }, grid: { display: false } }
-                }
-            }
-        });
-
-        const sysHourlyChart = new Chart(document.getElementById('sysHourlyChart').getContext('2d'), {
-            type: 'bar',
-            data: {
-                labels: Array.from({length: 24}, (_, i) => String(i).padStart(2, '0') + 'h'),
-                datasets: [
-                    { label: 'CPU (%)', data: [], backgroundColor: '#10b981', borderRadius: 3 },
-                    { label: 'RAM (%)', data: [], backgroundColor: '#a855f7', borderRadius: 3 },
-                    { label: 'Nhiệt độ (°C)', data: [], backgroundColor: '#ef4444', borderRadius: 3 }
-                ]
-            },
-            options: {
-                animation: false,
-                plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 } } } },
-                scales: {
-                    x: { ticks: { color: '#64748b', font: { size: 10 } }, grid: { display: false } },
-                    y: { beginAtZero: true, max: 100, ticks: { color: '#64748b' }, grid: { color: '#1e293b' } }
-                }
-            }
-        });
-
-        const netHourlyChart = new Chart(document.getElementById('netHourlyChart').getContext('2d'), {
-            type: 'bar',
-            data: {
-                labels: Array.from({length: 24}, (_, i) => String(i).padStart(2, '0') + 'h'),
+                labels: hours24Labels,
                 datasets: [
                     {
-                        label: 'Số lần mất toàn bộ gói (lần)',
+                        label: 'Độ sáng TB (Lux)',
                         data: [],
-                        backgroundColor: '#ef4444',
-                        borderRadius: 3,
+                        borderColor: '#38bdf8',
+                        backgroundColor: 'rgba(56, 189, 248, 0.14)',
+                        fill: true,
+                        borderWidth: 2,
+                        tension: 0.25,
+                        pointRadius: 2.5,
                         yAxisID: 'y'
                     },
                     {
-                        label: 'Tổng thời gian mất gói (giây)',
+                        label: 'Số lần bật đèn',
                         data: [],
-                        backgroundColor: '#f59e0b',
-                        borderRadius: 3,
+                        borderColor: '#f59e0b',
+                        backgroundColor: 'rgba(245, 158, 11, 0.1)',
+                        borderWidth: 2,
+                        tension: 0.2,
+                        pointRadius: 2.5,
                         yAxisID: 'y1'
                     }
                 ]
             },
-            options: {
-                animation: false,
-                interaction: { mode: 'index', intersect: false },
-                plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 } } } },
-                scales: {
-                    x: { ticks: { color: '#64748b', font: { size: 10 } }, grid: { display: false } },
-                    y: {
-                        beginAtZero: true,
-                        position: 'left',
-                        title: { display: true, text: 'Số lần', color: '#ef4444', font: { size: 10 } },
-                        ticks: { color: '#ef4444', stepSize: 1 },
-                        grid: { color: '#1e293b' }
-                    },
-                    y1: {
-                        beginAtZero: true,
-                        position: 'right',
-                        title: { display: true, text: 'Giây (s)', color: '#f59e0b', font: { size: 10 } },
-                        ticks: { color: '#f59e0b' },
-                        grid: { display: false }
-                    }
-                }
-            }
+            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 24, yLeftColor: '#38bdf8', yRightColor: '#f59e0b', y1Step: 1 })
         });
 
+        const sysHourlyChart = new Chart(document.getElementById('sysHourlyChart').getContext('2d'), {
+            type: 'line',
+            data: {
+                labels: hours24Labels,
+                datasets: [
+                    {
+                        label: 'CPU (%)',
+                        data: [],
+                        borderColor: '#10b981',
+                        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                        fill: true,
+                        borderWidth: 2,
+                        tension: 0.25,
+                        pointRadius: 2.5,
+                        yAxisID: 'y'
+                    },
+                    {
+                        label: 'RAM (%)',
+                        data: [],
+                        borderColor: '#a855f7',
+                        borderWidth: 2,
+                        tension: 0.25,
+                        pointRadius: 2.5,
+                        yAxisID: 'y'
+                    },
+                    {
+                        label: 'Nhiệt độ (°C)',
+                        data: [],
+                        borderColor: '#f43f5e',
+                        borderWidth: 2,
+                        tension: 0.25,
+                        pointRadius: 2.5,
+                        yAxisID: 'y1'
+                    }
+                ]
+            },
+            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 24, yLeftColor: '#10b981', yRightColor: '#f43f5e', yMax: 100 })
+        });
+
+        const netHourlyChart = new Chart(document.getElementById('netHourlyChart').getContext('2d'), {
+            type: 'line',
+            data: {
+                labels: hours24Labels,
+                datasets: [
+                    {
+                        label: 'Số lần mất gói (lần)',
+                        data: [],
+                        borderColor: '#ef4444',
+                        backgroundColor: 'rgba(239, 68, 68, 0.14)',
+                        fill: true,
+                        borderWidth: 2,
+                        tension: 0.2,
+                        pointRadius: 2.5,
+                        yAxisID: 'y'
+                    },
+                    {
+                        label: 'Thời gian mất gói (giây)',
+                        data: [],
+                        borderColor: '#fbbf24',
+                        borderWidth: 2,
+                        tension: 0.2,
+                        pointRadius: 2.5,
+                        yAxisID: 'y1'
+                    }
+                ]
+            },
+            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 24, yLeftColor: '#ef4444', yRightColor: '#fbbf24', y1Step: 1 })
+        });
+
+        bindSyncedHover([lightHourlyChart, sysHourlyChart, netHourlyChart]);
+
+        // 3 BIỂU ĐỒ THEO TỪNG PHÚT TRONG MODAL PHÓNG TO
         const lightMinuteChart = new Chart(document.getElementById('lightMinuteChart').getContext('2d'), {
-            type: 'bar',
+            type: 'line',
             data: {
                 labels: [],
                 datasets: [
                     {
-                        type: 'line',
                         label: 'Độ sáng (Lux)',
                         data: [],
                         borderColor: '#38bdf8',
-                        backgroundColor: 'rgba(56, 189, 248, 0.15)',
+                        backgroundColor: 'rgba(56, 189, 248, 0.14)',
                         fill: true,
-                        tension: 0.25,
-                        pointRadius: 1.5,
+                        borderWidth: 1.8,
+                        tension: 0.2,
+                        pointRadius: 0,
+                        pointHoverRadius: 4,
                         yAxisID: 'y'
                     },
                     {
-                        type: 'bar',
                         label: 'Số lần bật đèn / phút',
                         data: [],
-                        backgroundColor: '#f59e0b',
-                        borderRadius: 2,
+                        borderColor: '#f59e0b',
+                        borderWidth: 1.8,
+                        tension: 0.15,
+                        pointRadius: 0,
+                        pointHoverRadius: 4,
                         yAxisID: 'y1'
                     }
                 ]
             },
-            options: {
-                animation: false,
-                interaction: { mode: 'index', intersect: false },
-                plugins: { legend: { labels: { color: '#94a3b8', font: { size: 12 } } } },
-                scales: {
-                    x: { ticks: { color: '#64748b', maxTicksLimit: 24 }, grid: { display: false } },
-                    y: { beginAtZero: true, position: 'left', ticks: { color: '#38bdf8' }, grid: { color: '#1e293b' } },
-                    y1: { beginAtZero: true, position: 'right', ticks: { color: '#f59e0b', stepSize: 1 }, grid: { display: false } }
-                }
-            }
+            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 36, yLeftColor: '#38bdf8', yRightColor: '#f59e0b', y1Step: 1 })
         });
+
+        const sysMinuteChart = new Chart(document.getElementById('sysMinuteChart').getContext('2d'), {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: 'CPU (%)',
+                        data: [],
+                        borderColor: '#10b981',
+                        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                        fill: true,
+                        borderWidth: 1.8,
+                        tension: 0.2,
+                        pointRadius: 0,
+                        pointHoverRadius: 4,
+                        yAxisID: 'y'
+                    },
+                    {
+                        label: 'RAM (%)',
+                        data: [],
+                        borderColor: '#a855f7',
+                        borderWidth: 1.8,
+                        tension: 0.2,
+                        pointRadius: 0,
+                        pointHoverRadius: 4,
+                        yAxisID: 'y'
+                    },
+                    {
+                        label: 'Nhiệt độ (°C)',
+                        data: [],
+                        borderColor: '#f43f5e',
+                        borderWidth: 1.8,
+                        tension: 0.2,
+                        pointRadius: 0,
+                        pointHoverRadius: 4,
+                        yAxisID: 'y1'
+                    }
+                ]
+            },
+            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 36, yLeftColor: '#10b981', yRightColor: '#f43f5e', yMax: 100 })
+        });
+
+        const netMinuteChart = new Chart(document.getElementById('netMinuteChart').getContext('2d'), {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: 'Số lần mất gói',
+                        data: [],
+                        borderColor: '#ef4444',
+                        backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                        fill: true,
+                        borderWidth: 1.8,
+                        tension: 0.15,
+                        pointRadius: 0,
+                        pointHoverRadius: 4,
+                        yAxisID: 'y'
+                    },
+                    {
+                        label: 'Thời gian mất gói (s)',
+                        data: [],
+                        borderColor: '#fbbf24',
+                        borderWidth: 1.8,
+                        tension: 0.15,
+                        pointRadius: 0,
+                        pointHoverRadius: 4,
+                        yAxisID: 'y1'
+                    }
+                ]
+            },
+            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 36, yLeftColor: '#ef4444', yRightColor: '#fbbf24', y1Step: 1 })
+        });
+
+        bindSyncedHover([lightMinuteChart, sysMinuteChart, netMinuteChart]);
+
+        // Hỗ trợ giữ Shift + Lăn chuột để cuộn ngang mượt
+        document.getElementById('minute_scroll_viewport').addEventListener('wheel', (e) => {
+            if (e.shiftKey) {
+                e.preventDefault();
+                e.currentTarget.scrollLeft += e.deltaY;
+            }
+        }, { passive: false });
+
+        function setMinuteZoomScale(val) {
+            currentPxPerMin = parseFloat(val);
+            document.getElementById('px_per_min_slider').value = currentPxPerMin;
+            const inner = document.getElementById('minute_scroll_inner');
+            const viewport = document.getElementById('minute_scroll_viewport');
+            const totalPts = Math.max(cachedMinutesData.length, 60);
+
+            if (currentPxPerMin <= 0) {
+                document.getElementById('px_per_min_label').innerText = 'Khớp khung';
+                inner.style.width = '100%';
+            } else {
+                document.getElementById('px_per_min_label').innerText = `${currentPxPerMin.toFixed(1)} px / phút`;
+                // Cộng 110px phần lề 2 trục tung trái/phải
+                const targetW = Math.max(viewport.clientWidth - 22, Math.round(totalPts * currentPxPerMin + 110));
+                inner.style.width = targetW + 'px';
+            }
+
+            const maxTicks = currentPxPerMin <= 0
+                ? 24
+                : Math.max(24, Math.min(totalPts, Math.floor((totalPts * currentPxPerMin) / 48)));
+
+            [lightMinuteChart, sysMinuteChart, netMinuteChart].forEach(c => {
+                c.options.scales.x.ticks.maxTicksLimit = maxTicks;
+                c.resize();
+                c.update('none');
+            });
+        }
+
+        function updateMinuteChartsData() {
+            const labels = cachedMinutesData.map(m => m.minute_str);
+
+            lightMinuteChart.data.labels = labels;
+            lightMinuteChart.data.datasets[0].data = cachedMinutesData.map(m => m.lux);
+            lightMinuteChart.data.datasets[1].data = cachedMinutesData.map(m => m.light_on_count);
+
+            sysMinuteChart.data.labels = labels;
+            sysMinuteChart.data.datasets[0].data = cachedMinutesData.map(m => m.cpu_pct);
+            sysMinuteChart.data.datasets[1].data = cachedMinutesData.map(m => m.ram_pct);
+            sysMinuteChart.data.datasets[2].data = cachedMinutesData.map(m => m.temp_c);
+
+            netMinuteChart.data.labels = labels;
+            netMinuteChart.data.datasets[0].data = cachedMinutesData.map(m => m.net_drop_count || 0);
+            netMinuteChart.data.datasets[1].data = cachedMinutesData.map(m => m.net_drop_sec || 0);
+
+            setMinuteZoomScale(currentPxPerMin);
+        }
 
         function openMinuteZoom() {
             const selectedDate = document.getElementById('log_date').value;
-            document.getElementById('zoom_date_label').innerText = `Dữ liệu chi tiết từng phút trong ngày ${selectedDate} (tính từ 00:00)`;
-            lightMinuteChart.data.labels = cachedMinutesData.map(m => m.minute_str);
-            lightMinuteChart.data.datasets[0].data = cachedMinutesData.map(m => m.lux);
-            lightMinuteChart.data.datasets[1].data = cachedMinutesData.map(m => m.light_on_count);
-            lightMinuteChart.update();
+            document.getElementById('zoom_date_label').innerText =
+                `Dữ liệu chi tiết từng phút trong ngày ${selectedDate} (${cachedMinutesData.length} điểm đo)`;
             document.getElementById('minute_zoom_modal').classList.add('open');
+            updateMinuteChartsData();
         }
 
         function closeMinuteZoom() {
@@ -893,30 +1346,29 @@
                 const hourly = data.hourly || [];
                 lightHourlyChart.data.datasets[0].data = hourly.map(h => h.avg_lux);
                 lightHourlyChart.data.datasets[1].data = hourly.map(h => h.total_on);
-                lightHourlyChart.update();
+                lightHourlyChart.update('none');
 
                 sysHourlyChart.data.datasets[0].data = hourly.map(h => h.avg_cpu);
                 sysHourlyChart.data.datasets[1].data = hourly.map(h => h.avg_ram);
                 sysHourlyChart.data.datasets[2].data = hourly.map(h => h.avg_temp);
-                sysHourlyChart.update();
+                sysHourlyChart.update('none');
 
                 const dropsArr = hourly.map(h => h.total_net_drops || 0);
                 const dropSecsArr = hourly.map(h => h.total_net_drop_sec || 0);
                 netHourlyChart.data.datasets[0].data = dropsArr;
                 netHourlyChart.data.datasets[1].data = dropSecsArr;
-                netHourlyChart.update();
+                netHourlyChart.update('none');
 
                 const totalDropsDay = dropsArr.reduce((a, b) => a + b, 0);
                 const totalDropSecsDay = dropSecsArr.reduce((a, b) => a + b, 0).toFixed(1);
                 document.getElementById('net_summary_badge').innerText =
-                    `Tổng trong ngày: ${totalDropsDay} lần • ${totalDropSecsDay}s`;
+                    `Mất gói: ${totalDropsDay} lần • ${totalDropSecsDay}s`;
 
                 cachedMinutesData = data.minutes || [];
                 if (document.getElementById('minute_zoom_modal').classList.contains('open')) {
-                    lightMinuteChart.data.labels = cachedMinutesData.map(m => m.minute_str);
-                    lightMinuteChart.data.datasets[0].data = cachedMinutesData.map(m => m.lux);
-                    lightMinuteChart.data.datasets[1].data = cachedMinutesData.map(m => m.light_on_count);
-                    lightMinuteChart.update();
+                    document.getElementById('zoom_date_label').innerText =
+                        `Dữ liệu chi tiết từng phút trong ngày ${selectedDate} (${cachedMinutesData.length} điểm đo)`;
+                    updateMinuteChartsData();
                 }
             } catch (e) {}
         }
