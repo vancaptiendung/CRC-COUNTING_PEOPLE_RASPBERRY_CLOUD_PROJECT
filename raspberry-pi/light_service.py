@@ -9,7 +9,6 @@ from config import sys_logger
 from state import state
 from database import db
 
-
 class BH1750Sensor:
     POWER_ON = 0x01
     CONT_H_RES_MODE = 0x10
@@ -32,7 +31,6 @@ class BH1750Sensor:
             self.bus.close()
         except Exception:
             pass
-
 
 class LightAndTelemetryManager:
     MIN_ON_SECONDS = 7.5  # Quy tắc an toàn cứng: bật ít nhất 7.5s mới được tắt
@@ -181,7 +179,10 @@ class LightAndTelemetryManager:
             self._minute_on_events = 0
             lux_val = self.current_lux if self.sensor_ok else 0.0
 
+        from ws_client import ws_client
+        net_drops, net_drop_sec = ws_client.consume_minute_net_metrics()
         cpu_pct, ram_pct, temp_c = self.read_pi_metrics()
+
         db.log_telemetry(
             log_date=now.strftime("%Y-%m-%d"),
             hour_num=now.hour,
@@ -190,7 +191,9 @@ class LightAndTelemetryManager:
             light_on_count=on_count,
             cpu_pct=cpu_pct,
             ram_pct=ram_pct,
-            temp_c=temp_c
+            temp_c=temp_c,
+            net_drop_count=net_drops,
+            net_drop_sec=net_drop_sec
         )
 
     def get_status(self) -> dict:
@@ -217,6 +220,5 @@ class LightAndTelemetryManager:
             self.relay.close()
         except Exception:
             pass
-
 
 light_manager = LightAndTelemetryManager(bus_id=3, i2c_address=0x23, relay_pin=27)

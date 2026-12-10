@@ -7,7 +7,6 @@ import threading
 from collections import deque
 from config import DB_FILE, SYSTEM_LOG_FILE, sys_logger
 
-
 class SQLiteHistoryManager:
     def __init__(self, db_path: str = DB_FILE):
         self.db_path = db_path
@@ -69,10 +68,20 @@ class SQLiteHistoryManager:
                     light_on_count INTEGER NOT NULL,
                     cpu_pct REAL NOT NULL,
                     ram_pct REAL NOT NULL,
-                    temp_c REAL NOT NULL
+                    temp_c REAL NOT NULL,
+                    net_drop_count INTEGER NOT NULL DEFAULT 0,
+                    net_drop_sec REAL NOT NULL DEFAULT 0.0
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_telemetry_date ON telemetry_logs(log_date);")
+
+            # Tự động nâng cấp schema nếu DB cũ chưa có 2 cột mạng
+            cols = [r["name"] for r in conn.execute("PRAGMA table_info(telemetry_logs)").fetchall()]
+            if "net_drop_count" not in cols:
+                conn.execute("ALTER TABLE telemetry_logs ADD COLUMN net_drop_count INTEGER NOT NULL DEFAULT 0;")
+            if "net_drop_sec" not in cols:
+                conn.execute("ALTER TABLE telemetry_logs ADD COLUMN net_drop_sec REAL NOT NULL DEFAULT 0.0;")
+
             conn.commit()
             conn.close()
 
@@ -203,15 +212,16 @@ class SQLiteHistoryManager:
         return []
 
     def log_telemetry(self, log_date: str, hour_num: int, minute_str: str,
-                      lux: float, light_on_count: int, cpu_pct: float, ram_pct: float, temp_c: float) -> None:
+                      lux: float, light_on_count: int, cpu_pct: float, ram_pct: float, temp_c: float,
+                      net_drop_count: int = 0, net_drop_sec: float = 0.0) -> None:
         try:
             with self._lock:
                 conn = self._connect()
                 conn.execute(
                     """INSERT INTO telemetry_logs
-                       (log_date, hour_num, minute_str, lux, light_on_count, cpu_pct, ram_pct, temp_c)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (log_date, hour_num, minute_str, lux, light_on_count, cpu_pct, ram_pct, temp_c)
+                       (log_date, hour_num, minute_str, lux, light_on_count, cpu_pct, ram_pct, temp_c, net_drop_count, net_drop_sec)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (log_date, hour_num, minute_str, lux, light_on_count, cpu_pct, ram_pct, temp_c, net_drop_count, net_drop_sec)
                 )
                 conn.commit()
                 conn.close()
@@ -222,7 +232,9 @@ class SQLiteHistoryManager:
         with self._lock:
             conn = self._connect()
             minute_rows = conn.execute(
-                """SELECT hour_num, minute_str, lux, light_on_count, cpu_pct, ram_pct, temp_c
+                """SELECT hour_num, minute_str, lux, light_on_count, cpu_pct, ram_pct, temp_c,
+                          COALESCE(net_drop_count, 0) AS net_drop_count,
+                          COALESCE(net_drop_sec, 0.0) AS net_drop_sec
                    FROM telemetry_logs WHERE log_date = ? ORDER BY id ASC""",
                 (target_date,)
             ).fetchall()
@@ -233,7 +245,9 @@ class SQLiteHistoryManager:
                           SUM(light_on_count) AS total_on,
                           ROUND(AVG(cpu_pct), 1) AS avg_cpu,
                           ROUND(AVG(ram_pct), 1) AS avg_ram,
-                          ROUND(AVG(temp_c), 1) AS avg_temp
+                          ROUND(AVG(temp_c), 1) AS avg_temp,
+                          SUM(COALESCE(net_drop_count, 0)) AS total_net_drops,
+                          ROUND(SUM(COALESCE(net_drop_sec, 0.0)), 1) AS total_net_drop_sec
                    FROM telemetry_logs WHERE log_date = ?
                    GROUP BY hour_num ORDER BY hour_num ASC""",
                 (target_date,)
@@ -248,7 +262,8 @@ class SQLiteHistoryManager:
             else:
                 hourly_24.append({
                     "hour_num": h, "avg_lux": 0, "total_on": 0,
-                    "avg_cpu": 0, "avg_ram": 0, "avg_temp": 0
+                    "avg_cpu": 0, "avg_ram": 0, "avg_temp": 0,
+                    "total_net_drops": 0, "total_net_drop_sec": 0.0
                 })
 
         return {
@@ -261,7 +276,8 @@ class SQLiteHistoryManager:
         with self._lock:
             conn = self._connect()
             rows = conn.execute(
-                """SELECT log_date, minute_str, lux, light_on_count, cpu_pct, ram_pct, temp_c
+                """SELECT log_date, minute_str, lux, light_on_count, cpu_pct, ram_pct, temp_c,
+                          COALESCE(net_drop_count, 0), COALESCE(net_drop_sec, 0.0)
                    FROM telemetry_logs WHERE log_date = ? ORDER BY id ASC""",
                 (target_date,)
             ).fetchall()
@@ -270,10 +286,13 @@ class SQLiteHistoryManager:
         output = io.StringIO()
         output.write("\ufeff")
         writer = csv.writer(output)
-        writer.writerow(["Ngay", "Phut", "Do Sang (Lux)", "So Lan Bat Den", "CPU (%)", "RAM (%)", "Nhiet Do Pi (C)"])
+        writer.writerow([
+            "Ngay", "Phut", "Do Sang (Lux)", "So Lan Bat Den",
+            "CPU (%)", "RAM (%)", "Nhiet Do Pi (C)",
+            "So Lan Mat Goi/Ket Noi", "Thoi Gian Mat Goi (s)"
+        ])
         for r in rows:
             writer.writerow(list(r))
         return output.getvalue()
-
 
 db = SQLiteHistoryManager()

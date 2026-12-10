@@ -19,11 +19,43 @@ class CloudWSClient:
         self._last_frame_id = 0
         self._in_flight_count = 0
 
+        # Bộ đếm thống kê mất toàn bộ gói / mất kết nối cho biểu đồ Telemetry
+        self._net_lock = threading.Lock()
+        self._minute_drop_count = 0
+        self._minute_drop_sec = 0.0
+        self._last_metric_ts = time.perf_counter()
+        self._outage_active = False
+
     def start(self) -> None:
         threading.Thread(target=self._run_loop, daemon=True).start()
 
     def _run_loop(self) -> None:
         asyncio.run(self._ws_loop())
+
+    def consume_minute_net_metrics(self) -> tuple[int, float]:
+        """Lấy và reset bộ đếm sự cố mất gói/kết nối của phút vừa qua."""
+        with self._net_lock:
+            now = time.perf_counter()
+            if self._outage_active:
+                self._minute_drop_sec += max(0.0, now - self._last_metric_ts)
+            self._last_metric_ts = now
+
+            drops = self._minute_drop_count
+            secs = round(self._minute_drop_sec, 1)
+            self._minute_drop_count = 0
+            self._minute_drop_sec = 0.0
+            return drops, secs
+
+    def _set_outage_state(self, is_outage: bool) -> None:
+        with self._net_lock:
+            now = time.perf_counter()
+            if self._outage_active:
+                self._minute_drop_sec += max(0.0, now - self._last_metric_ts)
+            self._last_metric_ts = now
+
+            if is_outage and not self._outage_active:
+                self._minute_drop_count += 1
+            self._outage_active = is_outage
 
     @staticmethod
     def _quick_icmp_ping(host: str) -> str:
@@ -57,6 +89,7 @@ class CloudWSClient:
                     compression=None
                 ) as ws:
                     state.ws_connected = True
+                    self._set_outage_state(False)
                     now = time.perf_counter()
                     self._last_recv_ts = now
                     self._last_send_ts = now
@@ -77,6 +110,8 @@ class CloudWSClient:
 
             except Exception as e:
                 state.ws_connected = False
+                if camera_manager.active:
+                    self._set_outage_state(True)
                 if not state.stop_event.is_set():
                     if not disconnect_logged:
                         since_recv = round(time.perf_counter() - self._last_recv_ts, 1) if self._last_recv_ts else -1
@@ -96,16 +131,28 @@ class CloudWSClient:
                     await asyncio.sleep(1.5)
             finally:
                 state.ws_connected = False
+                if camera_manager.active and not state.stop_event.is_set():
+                    self._set_outage_state(True)
+                else:
+                    self._set_outage_state(False)
 
     async def _diag_monitor(self) -> None:
-        """Cảnh báo sớm nếu kết nối bị treo quá 8s trước khi chạm ngưỡng timeout 25s."""
+        """Theo dõi thời gian im lặng/mất toàn bộ gói khi camera đang bật."""
         warned = False
         while not state.stop_event.is_set():
-            await asyncio.sleep(3.0)
+            await asyncio.sleep(1.0)
             if not camera_manager.active:
                 warned = False
+                self._set_outage_state(False)
                 continue
+
             silence = time.perf_counter() - self._last_recv_ts
+            # Nếu quá 2.5s không nhận được gói nào dù camera đang chạy -> tính là mất gói toàn bộ
+            if silence > 2.5:
+                self._set_outage_state(True)
+            else:
+                self._set_outage_state(False)
+
             if silence > 8.0 and not warned:
                 warned = True
                 sys_logger.warning(
@@ -113,7 +160,7 @@ class CloudWSClient:
                     f"(InFlight={self._in_flight_count}/{MAX_IN_FLIGHT}, QueueSize={camera_manager.upload_queue.qsize()}, "
                     f"Pi CPU={psutil.cpu_percent()}%)"
                 )
-            elif silence <= 3.0:
+            elif silence <= 2.5:
                 warned = False
 
     async def _send_loop(self, ws, in_flight: asyncio.Semaphore) -> None:
@@ -131,6 +178,7 @@ class CloudWSClient:
         while not state.stop_event.is_set():
             msg = await ws.recv()
             self._last_recv_ts = time.perf_counter()
+            self._set_outage_state(False)
             self._in_flight_count = max(0, self._in_flight_count - 1)
             in_flight.release()
 

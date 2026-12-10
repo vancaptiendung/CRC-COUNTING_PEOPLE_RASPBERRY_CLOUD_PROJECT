@@ -444,6 +444,14 @@
                 </div>
                 <canvas id="sysHourlyChart" height="130"></canvas>
             </div>
+
+            <div class="card" style="grid-column: 1 / -1;">
+                <div class="card-header">
+                    <span>Mất Toàn Bộ Gói & Thời Gian Mất Gói Theo Giờ (00h–23h)</span>
+                    <span id="net_summary_badge" class="c-red" style="font-size:12px;">Tổng trong ngày: 0 lần • 0s</span>
+                </div>
+                <canvas id="netHourlyChart" height="82"></canvas>
+            </div>
         </div>
 
         <div class="card admin-only block logs-section">
@@ -625,6 +633,51 @@
                 scales: {
                     x: { ticks: { color: '#64748b', font: { size: 10 } }, grid: { display: false } },
                     y: { beginAtZero: true, max: 100, ticks: { color: '#64748b' }, grid: { color: '#1e293b' } }
+                }
+            }
+        });
+
+        const netHourlyChart = new Chart(document.getElementById('netHourlyChart').getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: Array.from({length: 24}, (_, i) => String(i).padStart(2, '0') + 'h'),
+                datasets: [
+                    {
+                        label: 'Số lần mất toàn bộ gói (lần)',
+                        data: [],
+                        backgroundColor: '#ef4444',
+                        borderRadius: 3,
+                        yAxisID: 'y'
+                    },
+                    {
+                        label: 'Tổng thời gian mất gói (giây)',
+                        data: [],
+                        backgroundColor: '#f59e0b',
+                        borderRadius: 3,
+                        yAxisID: 'y1'
+                    }
+                ]
+            },
+            options: {
+                animation: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 } } } },
+                scales: {
+                    x: { ticks: { color: '#64748b', font: { size: 10 } }, grid: { display: false } },
+                    y: {
+                        beginAtZero: true,
+                        position: 'left',
+                        title: { display: true, text: 'Số lần', color: '#ef4444', font: { size: 10 } },
+                        ticks: { color: '#ef4444', stepSize: 1 },
+                        grid: { color: '#1e293b' }
+                    },
+                    y1: {
+                        beginAtZero: true,
+                        position: 'right',
+                        title: { display: true, text: 'Giây (s)', color: '#f59e0b', font: { size: 10 } },
+                        ticks: { color: '#f59e0b' },
+                        grid: { display: false }
+                    }
                 }
             }
         });
@@ -846,6 +899,17 @@
                 sysHourlyChart.data.datasets[1].data = hourly.map(h => h.avg_ram);
                 sysHourlyChart.data.datasets[2].data = hourly.map(h => h.avg_temp);
                 sysHourlyChart.update();
+
+                const dropsArr = hourly.map(h => h.total_net_drops || 0);
+                const dropSecsArr = hourly.map(h => h.total_net_drop_sec || 0);
+                netHourlyChart.data.datasets[0].data = dropsArr;
+                netHourlyChart.data.datasets[1].data = dropSecsArr;
+                netHourlyChart.update();
+
+                const totalDropsDay = dropsArr.reduce((a, b) => a + b, 0);
+                const totalDropSecsDay = dropSecsArr.reduce((a, b) => a + b, 0).toFixed(1);
+                document.getElementById('net_summary_badge').innerText =
+                    `Tổng trong ngày: ${totalDropsDay} lần • ${totalDropSecsDay}s`;
 
                 cachedMinutesData = data.minutes || [];
                 if (document.getElementById('minute_zoom_modal').classList.contains('open')) {
