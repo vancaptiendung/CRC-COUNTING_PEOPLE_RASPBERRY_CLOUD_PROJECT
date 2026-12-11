@@ -293,11 +293,10 @@ async def toggle_light_power(data: LightPowerUpdate):
 
 
 @router.get("/api/telemetry")
-async def get_telemetry(request: Request, date: str = Query(default="")):
+async def get_telemetry(request: Request):
     if not security.is_admin(request):
         raise HTTPException(status_code=401, detail="Unauthorized")
-    target_date = date.strip() or datetime.datetime.now().strftime("%Y-%m-%d")
-    return db.query_telemetry(target_date)
+    return db.query_telemetry_24h()
 
 
 @router.get("/", response_class=HTMLResponse)

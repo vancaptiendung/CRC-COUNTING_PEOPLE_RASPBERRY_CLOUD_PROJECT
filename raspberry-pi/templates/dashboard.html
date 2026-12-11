@@ -158,7 +158,7 @@
 
         /* --- KHỐI BIỂU ĐỒ TELEMETRY THẲNG HÀNG THỜI GIAN --- */
         .telemetry-stack {
-            margin-top: 20px;
+            margin-top: 14px;
             display: flex;
             flex-direction: column;
             gap: 10px;
@@ -201,7 +201,7 @@
         }
         .hourly-canvas-box {
             position: relative;
-            height: 128px;
+            height: 124px;
             width: 100%;
             cursor: zoom-in;
         }
@@ -258,7 +258,7 @@
         }
         .minute-chart-box {
             position: relative;
-            height: 142px;
+            height: 136px;
             width: 100%;
         }
         .sticky-label-bar {
@@ -540,12 +540,16 @@
             </div>
         </div>
 
-        <!-- KHỐI 3 BIỂU ĐỒ TELEMETRY SONG SONG & THẲNG HÀNG THEO GIỜ (00h–23h) -->
+        <!-- KHỐI 4 BIỂU ĐỒ TELEMETRY SONG SONG & THẲNG HÀNG THỜI GIAN (24H GẦN NHẤT) -->
         <div class="card admin-only block" style="margin-top:20px;">
             <div class="card-header">
-                <span>Biểu Đồ Thông Số Đồng Bộ Theo Giờ (00h–23h)</span>
-                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                    <span id="net_summary_badge" class="c-red" style="font-size:12px; text-transform:none;">Mất gói: 0 lần • 0s</span>
+                <span>Biểu Đồ Thông Số Đồng Bộ (24h Gần Nhất • Mới Nhất Ở Đầu)</span>
+                <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                    <span style="display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--text-muted); text-transform:none;">
+                        <i style="width:12px; height:12px; border-radius:3px; background:rgba(148,163,184,0.24); border:1px solid rgba(148,163,184,0.45); display:inline-block;"></i>
+                        Vùng xám: Không có dữ liệu
+                    </span>
+                    <span id="net_summary_badge" class="c-red" style="font-size:12px; text-transform:none;">Mất gói (24h): 0 lần • 0s</span>
                     <button class="btn active" style="padding:5px 12px; font-size:12px;" onclick="openMinuteZoom()">
                         🔍 Phóng to chi tiết từng phút
                     </button>
@@ -553,10 +557,24 @@
             </div>
 
             <div class="telemetry-stack">
-                <!-- 1. Ánh sáng & Bật đèn -->
+                <!-- 1. Tốc độ xử lý AI (FPS) & Độ trễ E2E -->
                 <div class="sync-chart-block">
                     <div class="sync-chart-title">
-                        <span>1. Cường Độ Ánh Sáng & Số Lần Bật Đèn</span>
+                        <span>1. Tốc Độ Xử Lý AI (FPS) & Độ Trễ Khứ Hồi (E2E)</span>
+                        <div class="legend-inline">
+                            <span><i class="leg-line" style="background:#10b981;"></i>FPS AI TB (FPS)</span>
+                            <span><i class="leg-line" style="background:#38bdf8;"></i>Độ trễ E2E TB (ms)</span>
+                        </div>
+                    </div>
+                    <div class="hourly-canvas-box" onclick="openMinuteZoom()" title="Bấm để phóng to từng phút">
+                        <canvas id="fpsHourlyChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- 2. Ánh sáng & Bật đèn -->
+                <div class="sync-chart-block">
+                    <div class="sync-chart-title">
+                        <span>2. Cường Độ Ánh Sáng & Số Lần Bật Đèn</span>
                         <div class="legend-inline">
                             <span><i class="leg-line" style="background:#38bdf8;"></i>Độ sáng TB (Lux)</span>
                             <span><i class="leg-line" style="background:#f59e0b;"></i>Số lần bật đèn</span>
@@ -567,10 +585,10 @@
                     </div>
                 </div>
 
-                <!-- 2. Phần cứng Raspberry Pi -->
+                <!-- 3. Phần cứng Raspberry Pi -->
                 <div class="sync-chart-block">
                     <div class="sync-chart-title">
-                        <span>2. Tài Nguyên Phần Cứng Raspberry Pi</span>
+                        <span>3. Tài Nguyên Phần Cứng Raspberry Pi</span>
                         <div class="legend-inline">
                             <span><i class="leg-line" style="background:#10b981;"></i>CPU (%)</span>
                             <span><i class="leg-line" style="background:#a855f7;"></i>RAM (%)</span>
@@ -582,10 +600,10 @@
                     </div>
                 </div>
 
-                <!-- 3. Mất gói & Thời gian gián đoạn -->
+                <!-- 4. Mất gói & Thời gian gián đoạn -->
                 <div class="sync-chart-block">
                     <div class="sync-chart-title">
-                        <span>3. Số Lần Mất Toàn Bộ Gói & Thời Gian Mất Gói</span>
+                        <span>4. Số Lần Mất Toàn Bộ Gói & Thời Gian Mất Gói</span>
                         <div class="legend-inline">
                             <span><i class="leg-line" style="background:#ef4444;"></i>Số lần mất gói (lần)</span>
                             <span><i class="leg-line" style="background:#fbbf24;"></i>Thời gian mất gói (giây)</span>
@@ -673,8 +691,8 @@
         <div class="modal modal-wide">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap;">
                 <div>
-                    <h3>Biểu Đồ Chi Tiết Theo Từng Phút (Đồng Bộ Trục Thời Gian)</h3>
-                    <p style="margin-bottom:0;" id="zoom_date_label">Dữ liệu tính từ 00:00 đến 23:59</p>
+                    <h3>Biểu Đồ Chi Tiết Theo Từng Phút (24h Gần Nhất • Mới Nhất Ở Đầu)</h3>
+                    <p style="margin-bottom:0;" id="zoom_date_label">24 giờ gần nhất (1440 phút)</p>
                 </div>
                 <button class="btn" onclick="closeMinuteZoom()">✕ Đóng</button>
             </div>
@@ -691,15 +709,29 @@
                     <button type="button" onclick="setMinuteZoomScale(8)">8 px/phút</button>
                     <button type="button" onclick="setMinuteZoomScale(16)">16 px/phút</button>
                 </div>
-                <span style="color:var(--text-muted); margin-left:auto;">💡 Cuộn ngang hoặc giữ <b>Shift + Lăn chuột</b> để xem các mốc giờ</span>
+                <span style="color:var(--text-muted); margin-left:auto;">💡 Cuộn ngang hoặc giữ <b>Shift + Lăn chuột</b> để xem các mốc giờ cũ hơn</span>
             </div>
 
             <div class="sync-scroll-viewport" id="minute_scroll_viewport">
                 <div class="sync-scroll-inner" id="minute_scroll_inner">
-                    <!-- 1. Ánh sáng & Bật đèn (Phút) -->
+                    <!-- 1. FPS & E2E (Phút) -->
                     <div class="sync-chart-block">
                         <div class="sticky-label-bar">
-                            <span>1. Cường Độ Ánh Sáng & Số Lần Bật Đèn (Từng Phút)</span>
+                            <span>1. Tốc Độ Xử Lý AI (FPS) & Độ Trễ Khứ Hồi (Từng Phút)</span>
+                            <div class="legend-inline">
+                                <span><i class="leg-line" style="background:#10b981;"></i>FPS AI (FPS)</span>
+                                <span><i class="leg-line" style="background:#38bdf8;"></i>Độ trễ E2E (ms)</span>
+                            </div>
+                        </div>
+                        <div class="minute-chart-box">
+                            <canvas id="fpsMinuteChart"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- 2. Ánh sáng & Bật đèn (Phút) -->
+                    <div class="sync-chart-block">
+                        <div class="sticky-label-bar">
+                            <span>2. Cường Độ Ánh Sáng & Số Lần Bật Đèn (Từng Phút)</span>
                             <div class="legend-inline">
                                 <span><i class="leg-line" style="background:#38bdf8;"></i>Độ sáng (Lux)</span>
                                 <span><i class="leg-line" style="background:#f59e0b;"></i>Bật đèn / phút</span>
@@ -710,10 +742,10 @@
                         </div>
                     </div>
 
-                    <!-- 2. CPU, RAM, Nhiệt độ (Phút) -->
+                    <!-- 3. CPU, RAM, Nhiệt độ (Phút) -->
                     <div class="sync-chart-block">
                         <div class="sticky-label-bar">
-                            <span>2. CPU, RAM & Nhiệt Độ Raspberry Pi (Từng Phút)</span>
+                            <span>3. CPU, RAM & Nhiệt Độ Raspberry Pi (Từng Phút)</span>
                             <div class="legend-inline">
                                 <span><i class="leg-line" style="background:#10b981;"></i>CPU (%)</span>
                                 <span><i class="leg-line" style="background:#a855f7;"></i>RAM (%)</span>
@@ -725,10 +757,10 @@
                         </div>
                     </div>
 
-                    <!-- 3. Mất gói & Thời gian mất gói (Phút) -->
+                    <!-- 4. Mất gói & Thời gian mất gói (Phút) -->
                     <div class="sync-chart-block">
                         <div class="sticky-label-bar">
-                            <span>3. Số Lần Mất Toàn Bộ Gói & Thời Gian Mất Gói (Từng Phút)</span>
+                            <span>4. Số Lần Mất Toàn Bộ Gói & Thời Gian Mất Gói (Từng Phút)</span>
                             <div class="legend-inline">
                                 <span><i class="leg-line" style="background:#ef4444;"></i>Số lần mất gói</span>
                                 <span><i class="leg-line" style="background:#fbbf24;"></i>Thời gian mất (s)</span>
@@ -777,6 +809,7 @@
         let lightStatus = { lux: 0, sensor_ok: false, light_on: false, remain_lock_sec: 0 };
         let sliderDragging = false;
         let currentTab = 'traffic';
+        let cachedHourlyData = [];
         let cachedMinutesData = [];
         let currentPxPerMin = 3.0;
 
@@ -803,7 +836,53 @@
                 ctx.restore();
             }
         };
-        Chart.register(verticalCrosshairPlugin);
+
+        // Plugin tô vùng xám cho các khoảng thời gian không có dữ liệu (giá trị null)
+        const missingDataGrayPlugin = {
+            id: 'missingDataGray',
+            beforeDatasetsDraw(chart) {
+                const { ctx, chartArea, scales } = chart;
+                const xScale = scales.x;
+                if (!chartArea || !xScale || !chart.data.datasets.length) return;
+
+                const datasets = chart.data.datasets;
+                const total = chart.data.labels.length;
+                if (total === 0) return;
+
+                ctx.save();
+                ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+
+                let runStart = null;
+                const drawBand = (startIdx, endIdx) => {
+                    const xStart = xScale.getPixelForValue(startIdx);
+                    const xEnd = xScale.getPixelForValue(endIdx);
+                    const step = total > 1
+                        ? Math.abs(xScale.getPixelForValue(1) - xScale.getPixelForValue(0))
+                        : (chartArea.right - chartArea.left);
+                    const left = Math.max(chartArea.left, Math.min(xStart, xEnd) - step / 2);
+                    const right = Math.min(chartArea.right, Math.max(xStart, xEnd) + step / 2);
+                    if (right > left) {
+                        ctx.fillRect(left, chartArea.top, right - left, chartArea.bottom - chartArea.top);
+                    }
+                };
+
+                for (let i = 0; i < total; i++) {
+                    const isMissing = datasets.every(ds => ds.data[i] === null || ds.data[i] === undefined);
+                    if (isMissing) {
+                        if (runStart === null) runStart = i;
+                    } else if (runStart !== null) {
+                        drawBand(runStart, i - 1);
+                        runStart = null;
+                    }
+                }
+                if (runStart !== null) {
+                    drawBand(runStart, total - 1);
+                }
+                ctx.restore();
+            }
+        };
+
+        Chart.register(verticalCrosshairPlugin, missingDataGrayPlugin);
 
         function bindSyncedHover(chartsList) {
             chartsList.forEach(srcChart => {
@@ -838,12 +917,18 @@
             });
         }
 
-        // Khóa cố định chiều rộng trục tung 2 bên (52px) để 3 biểu đồ thẳng hàng tuyệt đối về thời gian
-        function buildAlignedLineOptions({ showXLabels = true, maxTicks = 24, yLeftColor = '#38bdf8', yRightColor = '#f59e0b', yMax = undefined, yStep = undefined, y1Step = undefined }) {
+        // Khóa cố định chiều rộng trục tung 2 bên (52px) để 4 biểu đồ thẳng hàng tuyệt đối về thời gian
+        function buildAlignedLineOptions({
+            showXLabels = true, maxTicks = 24,
+            yLeftColor = '#38bdf8', yRightColor = '#f59e0b',
+            yMax = undefined, yStep = undefined, y1Step = undefined,
+            isMinute = false
+        }) {
             return {
                 responsive: true,
                 maintainAspectRatio: false,
                 animation: false,
+                spanGaps: false,
                 interaction: { mode: 'index', intersect: false },
                 layout: { padding: { left: 2, right: 2, top: 4, bottom: 0 } },
                 plugins: {
@@ -853,7 +938,21 @@
                         borderColor: '#334155',
                         borderWidth: 1,
                         titleColor: '#f8fafc',
-                        bodyColor: '#e2e8f0'
+                        bodyColor: '#e2e8f0',
+                        callbacks: {
+                            title(items) {
+                                if (!items.length) return '';
+                                const idx = items[0].dataIndex;
+                                const src = isMinute ? cachedMinutesData[idx] : cachedHourlyData[idx];
+                                return src && src.full_label ? src.full_label : items[0].label;
+                            },
+                            label(ctx) {
+                                if (ctx.raw === null || ctx.raw === undefined) {
+                                    return `${ctx.dataset.label}: Không có dữ liệu`;
+                                }
+                                return `${ctx.dataset.label}: ${ctx.formattedValue}`;
+                            }
+                        }
                     }
                 },
                 scales: {
@@ -906,13 +1005,41 @@
             }
         });
 
-        const hours24Labels = Array.from({length: 24}, (_, i) => String(i).padStart(2, '0') + 'h');
+        // 4 BIỂU ĐỒ THEO GIỜ (24H GẦN NHẤT, MỚI NHẤT Ở ĐẦU, THẲNG HÀNG THỜI GIAN)
+        const fpsHourlyChart = new Chart(document.getElementById('fpsHourlyChart').getContext('2d'), {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: 'FPS AI TB (FPS)',
+                        data: [],
+                        borderColor: '#10b981',
+                        backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                        fill: true,
+                        borderWidth: 2,
+                        tension: 0.25,
+                        pointRadius: 2.5,
+                        yAxisID: 'y'
+                    },
+                    {
+                        label: 'Độ trễ E2E TB (ms)',
+                        data: [],
+                        borderColor: '#38bdf8',
+                        borderWidth: 2,
+                        tension: 0.25,
+                        pointRadius: 2.5,
+                        yAxisID: 'y1'
+                    }
+                ]
+            },
+            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 24, yLeftColor: '#10b981', yRightColor: '#38bdf8' })
+        });
 
-        // 3 BIỂU ĐỒ THEO GIỜ (DẠNG ĐƯỜNG THẲNG, THẲNG HÀNG THỜI GIAN)
         const lightHourlyChart = new Chart(document.getElementById('lightHourlyChart').getContext('2d'), {
             type: 'line',
             data: {
-                labels: hours24Labels,
+                labels: [],
                 datasets: [
                     {
                         label: 'Độ sáng TB (Lux)',
@@ -943,7 +1070,7 @@
         const sysHourlyChart = new Chart(document.getElementById('sysHourlyChart').getContext('2d'), {
             type: 'line',
             data: {
-                labels: hours24Labels,
+                labels: [],
                 datasets: [
                     {
                         label: 'CPU (%)',
@@ -982,7 +1109,7 @@
         const netHourlyChart = new Chart(document.getElementById('netHourlyChart').getContext('2d'), {
             type: 'line',
             data: {
-                labels: hours24Labels,
+                labels: [],
                 datasets: [
                     {
                         label: 'Số lần mất gói (lần)',
@@ -1009,9 +1136,41 @@
             options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 24, yLeftColor: '#ef4444', yRightColor: '#fbbf24', y1Step: 1 })
         });
 
-        bindSyncedHover([lightHourlyChart, sysHourlyChart, netHourlyChart]);
+        bindSyncedHover([fpsHourlyChart, lightHourlyChart, sysHourlyChart, netHourlyChart]);
 
-        // 3 BIỂU ĐỒ THEO TỪNG PHÚT TRONG MODAL PHÓNG TO
+        // 4 BIỂU ĐỒ THEO TỪNG PHÚT TRONG MODAL PHÓNG TO
+        const fpsMinuteChart = new Chart(document.getElementById('fpsMinuteChart').getContext('2d'), {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: 'FPS AI (FPS)',
+                        data: [],
+                        borderColor: '#10b981',
+                        backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                        fill: true,
+                        borderWidth: 1.8,
+                        tension: 0.2,
+                        pointRadius: 0,
+                        pointHoverRadius: 4,
+                        yAxisID: 'y'
+                    },
+                    {
+                        label: 'Độ trễ E2E (ms)',
+                        data: [],
+                        borderColor: '#38bdf8',
+                        borderWidth: 1.8,
+                        tension: 0.2,
+                        pointRadius: 0,
+                        pointHoverRadius: 4,
+                        yAxisID: 'y1'
+                    }
+                ]
+            },
+            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 36, yLeftColor: '#10b981', yRightColor: '#38bdf8', isMinute: true })
+        });
+
         const lightMinuteChart = new Chart(document.getElementById('lightMinuteChart').getContext('2d'), {
             type: 'line',
             data: {
@@ -1041,7 +1200,7 @@
                     }
                 ]
             },
-            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 36, yLeftColor: '#38bdf8', yRightColor: '#f59e0b', y1Step: 1 })
+            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 36, yLeftColor: '#38bdf8', yRightColor: '#f59e0b', y1Step: 1, isMinute: true })
         });
 
         const sysMinuteChart = new Chart(document.getElementById('sysMinuteChart').getContext('2d'), {
@@ -1083,7 +1242,7 @@
                     }
                 ]
             },
-            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 36, yLeftColor: '#10b981', yRightColor: '#f43f5e', yMax: 100 })
+            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 36, yLeftColor: '#10b981', yRightColor: '#f43f5e', yMax: 100, isMinute: true })
         });
 
         const netMinuteChart = new Chart(document.getElementById('netMinuteChart').getContext('2d'), {
@@ -1115,10 +1274,10 @@
                     }
                 ]
             },
-            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 36, yLeftColor: '#ef4444', yRightColor: '#fbbf24', y1Step: 1 })
+            options: buildAlignedLineOptions({ showXLabels: true, maxTicks: 36, yLeftColor: '#ef4444', yRightColor: '#fbbf24', y1Step: 1, isMinute: true })
         });
 
-        bindSyncedHover([lightMinuteChart, sysMinuteChart, netMinuteChart]);
+        bindSyncedHover([fpsMinuteChart, lightMinuteChart, sysMinuteChart, netMinuteChart]);
 
         // Hỗ trợ giữ Shift + Lăn chuột để cuộn ngang mượt
         document.getElementById('minute_scroll_viewport').addEventListener('wheel', (e) => {
@@ -1149,7 +1308,7 @@
                 ? 24
                 : Math.max(24, Math.min(totalPts, Math.floor((totalPts * currentPxPerMin) / 48)));
 
-            [lightMinuteChart, sysMinuteChart, netMinuteChart].forEach(c => {
+            [fpsMinuteChart, lightMinuteChart, sysMinuteChart, netMinuteChart].forEach(c => {
                 c.options.scales.x.ticks.maxTicksLimit = maxTicks;
                 c.resize();
                 c.update('none');
@@ -1158,6 +1317,10 @@
 
         function updateMinuteChartsData() {
             const labels = cachedMinutesData.map(m => m.minute_str);
+
+            fpsMinuteChart.data.labels = labels;
+            fpsMinuteChart.data.datasets[0].data = cachedMinutesData.map(m => m.avg_fps);
+            fpsMinuteChart.data.datasets[1].data = cachedMinutesData.map(m => m.avg_e2e_ms);
 
             lightMinuteChart.data.labels = labels;
             lightMinuteChart.data.datasets[0].data = cachedMinutesData.map(m => m.lux);
@@ -1169,17 +1332,15 @@
             sysMinuteChart.data.datasets[2].data = cachedMinutesData.map(m => m.temp_c);
 
             netMinuteChart.data.labels = labels;
-            netMinuteChart.data.datasets[0].data = cachedMinutesData.map(m => m.net_drop_count || 0);
-            netMinuteChart.data.datasets[1].data = cachedMinutesData.map(m => m.net_drop_sec || 0);
+            netMinuteChart.data.datasets[0].data = cachedMinutesData.map(m => m.net_drop_count);
+            netMinuteChart.data.datasets[1].data = cachedMinutesData.map(m => m.net_drop_sec);
 
             setMinuteZoomScale(currentPxPerMin);
         }
 
         function openMinuteZoom() {
-            const selectedDate = document.getElementById('log_date').value;
-            document.getElementById('zoom_date_label').innerText =
-                `Dữ liệu chi tiết từng phút trong ngày ${selectedDate} (${cachedMinutesData.length} điểm đo)`;
             document.getElementById('minute_zoom_modal').classList.add('open');
+            document.getElementById('minute_scroll_viewport').scrollLeft = 0;
             updateMinuteChartsData();
         }
 
@@ -1337,37 +1498,46 @@
 
         async function loadTelemetry() {
             if (!isAdmin) return;
-            const selectedDate = document.getElementById('log_date').value;
             try {
-                const res = await fetch(`/api/telemetry?date=${encodeURIComponent(selectedDate)}`);
+                const res = await fetch('/api/telemetry');
                 if (res.status === 401) { setAdminRole(false); return; }
                 const data = await res.json();
 
-                const hourly = data.hourly || [];
-                lightHourlyChart.data.datasets[0].data = hourly.map(h => h.avg_lux);
-                lightHourlyChart.data.datasets[1].data = hourly.map(h => h.total_on);
+                cachedHourlyData = data.hourly || [];
+                const hLabels = cachedHourlyData.map(h => h.label);
+
+                fpsHourlyChart.data.labels = hLabels;
+                fpsHourlyChart.data.datasets[0].data = cachedHourlyData.map(h => h.avg_fps);
+                fpsHourlyChart.data.datasets[1].data = cachedHourlyData.map(h => h.avg_e2e_ms);
+                fpsHourlyChart.update('none');
+
+                lightHourlyChart.data.labels = hLabels;
+                lightHourlyChart.data.datasets[0].data = cachedHourlyData.map(h => h.avg_lux);
+                lightHourlyChart.data.datasets[1].data = cachedHourlyData.map(h => h.total_on);
                 lightHourlyChart.update('none');
 
-                sysHourlyChart.data.datasets[0].data = hourly.map(h => h.avg_cpu);
-                sysHourlyChart.data.datasets[1].data = hourly.map(h => h.avg_ram);
-                sysHourlyChart.data.datasets[2].data = hourly.map(h => h.avg_temp);
+                sysHourlyChart.data.labels = hLabels;
+                sysHourlyChart.data.datasets[0].data = cachedHourlyData.map(h => h.avg_cpu);
+                sysHourlyChart.data.datasets[1].data = cachedHourlyData.map(h => h.avg_ram);
+                sysHourlyChart.data.datasets[2].data = cachedHourlyData.map(h => h.avg_temp);
                 sysHourlyChart.update('none');
 
-                const dropsArr = hourly.map(h => h.total_net_drops || 0);
-                const dropSecsArr = hourly.map(h => h.total_net_drop_sec || 0);
+                const dropsArr = cachedHourlyData.map(h => h.total_net_drops);
+                const dropSecsArr = cachedHourlyData.map(h => h.total_net_drop_sec);
+                netHourlyChart.data.labels = hLabels;
                 netHourlyChart.data.datasets[0].data = dropsArr;
                 netHourlyChart.data.datasets[1].data = dropSecsArr;
                 netHourlyChart.update('none');
 
-                const totalDropsDay = dropsArr.reduce((a, b) => a + b, 0);
-                const totalDropSecsDay = dropSecsArr.reduce((a, b) => a + b, 0).toFixed(1);
+                const totalDrops24h = dropsArr.reduce((a, b) => a + (b || 0), 0);
+                const totalDropSecs24h = dropSecsArr.reduce((a, b) => a + (b || 0), 0).toFixed(1);
                 document.getElementById('net_summary_badge').innerText =
-                    `Mất gói: ${totalDropsDay} lần • ${totalDropSecsDay}s`;
+                    `Mất gói (24h): ${totalDrops24h} lần • ${totalDropSecs24h}s`;
 
                 cachedMinutesData = data.minutes || [];
+                document.getElementById('zoom_date_label').innerText =
+                    `24 giờ gần nhất (${data.range_label || ''}) • Có dữ liệu: ${data.recorded_minutes || 0}/1440 phút`;
                 if (document.getElementById('minute_zoom_modal').classList.contains('open')) {
-                    document.getElementById('zoom_date_label').innerText =
-                        `Dữ liệu chi tiết từng phút trong ngày ${selectedDate} (${cachedMinutesData.length} điểm đo)`;
                     updateMinuteChartsData();
                 }
             } catch (e) {}
@@ -1478,7 +1648,6 @@
 
         function onDateChange() {
             loadHistory();
-            loadTelemetry();
         }
 
         function refreshAllLogs() {
@@ -1639,9 +1808,7 @@
 
                     if (Date.now() - lastLogPoll > 5000) {
                         lastLogPoll = Date.now();
-                        if (document.getElementById('log_date').value === todayLocal) {
-                            loadTelemetry();
-                        }
+                        loadTelemetry();
                         if (currentTab === 'sys') loadSystemLog();
                         else if (currentTab === 'archives') loadArchives();
                         else if (document.getElementById('log_date').value === todayLocal) loadHistory();

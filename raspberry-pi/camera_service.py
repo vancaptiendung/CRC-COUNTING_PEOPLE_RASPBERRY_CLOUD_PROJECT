@@ -160,6 +160,9 @@ class CameraManager:
                     state.lost_frames_in_sec = 0
                     state.processed_fps = 0
 
+                if self.active:
+                    state.record_second_fps(cur_fps)
+
                 # 4. Chốt sổ log, reset bộ đếm và nén ZIP vào 00:00 sáng
                 today_str = datetime.datetime.now().strftime("%Y-%m-%d")
                 if today_str != self._last_tracked_date:

@@ -167,7 +167,7 @@ class LightAndTelemetryManager:
             self.set_light(False, actor="AUTO", reason=f"Độ sáng {self.current_lux} lx > {bright_th} lx")
 
     def sample_minute_telemetry(self) -> None:
-        """Ghi mẫu thống kê mỗi phút vào SQLite (tính từ 00:00 mỗi ngày)."""
+        """Ghi mẫu thống kê mỗi phút vào SQLite."""
         now = datetime.datetime.now()
         minute_key = now.strftime("%Y-%m-%d %H:%M")
         if minute_key == self._last_logged_minute:
@@ -181,6 +181,7 @@ class LightAndTelemetryManager:
 
         from ws_client import ws_client
         net_drops, net_drop_sec = ws_client.consume_minute_net_metrics()
+        avg_fps, avg_e2e_ms = state.consume_minute_ai_metrics()
         cpu_pct, ram_pct, temp_c = self.read_pi_metrics()
 
         db.log_telemetry(
@@ -193,7 +194,10 @@ class LightAndTelemetryManager:
             ram_pct=ram_pct,
             temp_c=temp_c,
             net_drop_count=net_drops,
-            net_drop_sec=net_drop_sec
+            net_drop_sec=net_drop_sec,
+            avg_fps=avg_fps,
+            avg_e2e_ms=avg_e2e_ms,
+            ts=int(now.timestamp())
         )
 
     def get_status(self) -> dict:

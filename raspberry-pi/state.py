@@ -31,6 +31,17 @@ class RuntimeState:
         self.latest_e2e_ms = 0.0
         self.stats_history = deque(maxlen=60)
         self.ws_connected = False
+        
+        self.lost_frames_in_sec = 0
+        self.processed_fps = 0
+        self.latest_e2e_ms = 0.0
+        self.stats_history = deque(maxlen=60)
+        self.ws_connected = False
+
+        self._minute_fps_sum = 0
+        self._minute_fps_samples = 0
+        self._minute_e2e_sum = 0.0
+        self._minute_e2e_samples = 0
 
     @staticmethod
     def _load_file() -> dict:
@@ -86,5 +97,29 @@ class RuntimeState:
         with self.stats_lock:
             self.processed_fps += 1
             self.latest_e2e_ms = e2e_ms
+            self._minute_e2e_sum += e2e_ms
+            self._minute_e2e_samples += 1
+
+    def record_second_fps(self, fps: int) -> None:
+        with self.stats_lock:
+            self._minute_fps_sum += fps
+            self._minute_fps_samples += 1
+
+    def consume_minute_ai_metrics(self) -> tuple[float | None, float | None]:
+        """Lấy FPS trung bình và E2E trung bình trong phút vừa qua (trả về None nếu không có mẫu)."""
+        with self.stats_lock:
+            avg_fps = (
+                round(self._minute_fps_sum / self._minute_fps_samples, 1)
+                if self._minute_fps_samples > 0 else None
+            )
+            avg_e2e = (
+                round(self._minute_e2e_sum / self._minute_e2e_samples, 1)
+                if self._minute_e2e_samples > 0 else None
+            )
+            self._minute_fps_sum = 0
+            self._minute_fps_samples = 0
+            self._minute_e2e_sum = 0.0
+            self._minute_e2e_samples = 0
+            return avg_fps, avg_e2e
 
 state = RuntimeState()
